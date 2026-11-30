@@ -472,23 +472,29 @@ def captcha_jobs(
 
 @app.command("captcha-setup")
 def captcha_setup(
-    provider: str = typer.Option("sadcaptcha", "--provider", help="sadcaptcha or 2captcha"),
+    provider: str = typer.Option(
+        "local", "--provider", help="local (free), sadcaptcha or 2captcha"
+    ),
 ) -> None:
     """Save a provider key privately and enable bounded automatic recovery."""
     import os
     import tempfile
 
-    if provider not in ("sadcaptcha", "2captcha"):
-        raise typer.BadParameter("provider must be sadcaptcha or 2captcha")
-    key = typer.prompt("Provider API key", hide_input=True).strip()
-    if not key:
+    if provider not in ("local", "sadcaptcha", "2captcha"):
+        raise typer.BadParameter("provider must be local, sadcaptcha or 2captcha")
+    key = typer.prompt("Provider API key", hide_input=True).strip() if provider != "local" else None
+    if provider != "local" and not key:
         raise typer.BadParameter("API key must not be empty")
     config = load_config()
     path = config.config_file
     existing = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(existing, dict):
         raise typer.BadParameter("Existing config must be a JSON object")
-    existing["sadcaptcha_api_key" if provider == "sadcaptcha" else "twocaptcha_api_key"] = key
+    if key:
+        existing["sadcaptcha_api_key" if provider == "sadcaptcha" else "twocaptcha_api_key"] = key
+    existing["captcha_allow_paid"] = provider != "local"
+    if provider == "local":
+        existing["captcha_fallback"] = "none"
     existing["captcha_mode"] = "auto"
     existing["captcha_primary"] = provider
     fd, name = tempfile.mkstemp(prefix=".captcha-", dir=path.parent)
@@ -500,7 +506,9 @@ def captcha_setup(
         if os.path.exists(name):
             os.unlink(name)
     typer.echo(
-        "Key saved with private permissions. Automatic recovery enabled; no provider request made."
+        "Local recovery enabled without API key; paid providers disabled."
+        if provider == "local"
+        else "Key saved with private permissions. Automatic recovery enabled; no provider request made."
     )
 
 
@@ -569,7 +577,7 @@ def doctor() -> None:
     )
 
     report = {
-        "omnisift_version": "0.5.0rc1",
+        "omnisift_version": "0.5.0rc2",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",

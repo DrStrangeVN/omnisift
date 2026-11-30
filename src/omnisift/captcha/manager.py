@@ -17,9 +17,17 @@ async def recover(config: OmniConfig, state: dict, store: CheckpointStore) -> st
     state["captcha_encounters"] += 1
     if config.captcha_mode != "auto":
         return "captcha_solver_disabled"
-    keys = {"sadcaptcha": config.sadcaptcha_api_key, "2captcha": config.twocaptcha_api_key}
+    keys = {
+        "local": "",
+        "sadcaptcha": config.sadcaptcha_api_key,
+        "2captcha": config.twocaptcha_api_key,
+    }
     providers = list(
-        dict.fromkeys(p for p in (config.captcha_primary, config.captcha_fallback) if keys.get(p))
+        dict.fromkeys(
+            p
+            for p in (config.captcha_primary, config.captcha_fallback)
+            if p == "local" or (config.captcha_allow_paid and keys.get(p))
+        )
     )
     if not providers:
         return "captcha_key_missing"
@@ -35,10 +43,17 @@ async def recover(config: OmniConfig, state: dict, store: CheckpointStore) -> st
                     if not (await browser.detect())["captcha"]:
                         return "cleared"
                     challenge = await browser.capture()
-                    if provider == "2captcha" and challenge["type"] != "puzzle":
+                    if provider in ("local", "2captcha") and challenge["type"] != "puzzle":
+                        last = "captcha_subtype_unsupported"
                         continue
-                    if not store.reserve(state["id"], config.captcha_attempt_cost_usd):
+                    if provider != "local" and not store.reserve(
+                        state["id"], config.captcha_attempt_cost_usd
+                    ):
                         return "captcha_budget_limit"
+                    if provider != "local":
+                        state["captcha_paid_submissions"] = (
+                            state.get("captcha_paid_submissions", 0) + 1
+                        )
                     state["captcha_attempts"] += 1
                     store.save(state)
                     try:

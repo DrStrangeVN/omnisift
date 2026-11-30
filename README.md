@@ -101,7 +101,7 @@ omnisift health
 - `GITHUB_TOKEN` — Optional GitHub token for higher REST rate limits
 
 
-## Stateful TikTok browser and CAPTCHA recovery (0.5.0rc1)
+## Stateful TikTok browser and CAPTCHA recovery (0.5.0rc2)
 
 This preview adds opaque continuation, a persistent item buffer, reply collection and bounded CAPTCHA recovery. Install the `captcha` extra for Playwright/CDP support. Keep OpenCLI Bridge connected to the same Chrome profile, with its loopback CDP endpoint available at `http://127.0.0.1:9227` (override with `OMNISIFT_CAPTCHA_CDP_URL`). The collector and solver attach to that browser.
 
@@ -131,3 +131,16 @@ The worker runs in the foreground, polls every 30 seconds, retries due paused jo
 Default limits: three paid submissions per checkpoint, 120 seconds per recovery, conservative reservation $0.005 per submission, $0.05 per job and $1 per UTC day shared across processes. Override with `OMNISIFT_CAPTCHA_MAX_ATTEMPTS`, `OMNISIFT_CAPTCHA_TIMEOUT_SECONDS`, `OMNISIFT_CAPTCHA_ATTEMPT_COST_USD`, `OMNISIFT_CAPTCHA_JOB_BUDGET_USD`, and `OMNISIFT_CAPTCHA_DAILY_BUDGET_USD`. Reservations are not invoices: configure an upper bound for the actual provider task price. Failed/uncertain requests keep their reservations. Keys, cookies and challenge images are excluded from status/results.
 
 Fixture tests and live TikTok proof are recorded separately. Test provider integration with a configured key before treating CAPTCHA recovery as operational. Solving a challenge does not make unavailable comments accessible.
+
+
+### Free local mode (0.5.0rc2)
+
+```bash
+uv tool install --force --editable '.[captcha-local]'
+omnisift captcha-setup --provider local
+omnisift captcha-jobs --watch
+```
+
+Local mode uses the MIT-licensed ddddocr 1.6.x slider matcher on this machine. It requires no API key and sends no challenge images to a solving service. Setup selects `captcha_primary=local`, `captcha_fallback=none`, and `captcha_allow_paid=false`. Existing paid keys are retained privately but cannot be used unless paid providers are explicitly enabled. `OMNISIFT_CAPTCHA_ALLOW_PAID=true` or setting up a paid provider is an explicit opt-in.
+
+The local recognizer currently covers puzzle sliders only. It rejects weak matches (confidence below 0.7), unsupported output schemas and out-of-bounds coordinates. It does not solve rotation/3D/icon challenges locally. Matching an image fixture is not proof that TikTok accepts the drag; real challenge acceptance remains a separate smoke test. Low-confidence/unsupported challenges preserve the checkpoint for bounded retry rather than switching to a paid service. There is no per-solve charge in local mode; computation uses the machine's CPU.

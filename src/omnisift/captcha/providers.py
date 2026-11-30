@@ -37,6 +37,10 @@ async def _post(client: httpx.AsyncClient, url: str, body: dict, params=None) ->
 
 async def solve(provider: str, key: str, challenge: dict, client: httpx.AsyncClient) -> dict:
     kind = challenge["type"]
+    if provider == "local":
+        from omnisift.captcha.local import solve_puzzle
+
+        return await asyncio.to_thread(solve_puzzle, challenge)
     if provider == "sadcaptcha":
         images = challenge["images"]
         if kind == "puzzle":

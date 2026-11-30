@@ -149,6 +149,8 @@ def captcha_status(config: OmniConfig) -> dict:
         "mode": config.captcha_mode,
         "primary": config.captcha_primary,
         "fallback": config.captcha_fallback,
+        "paid_providers_enabled": config.captcha_allow_paid,
+        "local_solver_installed": importlib.util.find_spec("ddddocr") is not None,
         "sadcaptcha_key_configured": bool(config.sadcaptcha_api_key),
         "twocaptcha_key_configured": bool(config.twocaptcha_api_key),
         "browser_executor_installed": importlib.util.find_spec("playwright") is not None,

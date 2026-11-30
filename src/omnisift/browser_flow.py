@@ -404,6 +404,7 @@ async def collect(
                     if complete
                     else "page_limit",
                     "captcha_attempts": state["captcha_attempts"],
+                    "captcha_paid_submissions": state.get("captcha_paid_submissions", 0),
                     "captcha_verified": state["captcha_verified"],
                     "data_resumed_after_captcha": state["captcha_verified"] > 0
                     and len(state["seen"])

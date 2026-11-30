@@ -52,8 +52,9 @@ class OmniConfig(BaseModel):
     tiktok_operation_timeout_seconds: float = Field(default=45.0)
     tiktok_browser_stateful: bool = True
     captcha_mode: str = Field(default="off", pattern="^(off|auto)$")
-    captcha_primary: str = Field(default="sadcaptcha", pattern="^(sadcaptcha|2captcha)$")
-    captcha_fallback: str = Field(default="2captcha", pattern="^(none|sadcaptcha|2captcha)$")
+    captcha_primary: str = Field(default="local", pattern="^(local|sadcaptcha|2captcha)$")
+    captcha_fallback: str = Field(default="none", pattern="^(none|local|sadcaptcha|2captcha)$")
+    captcha_allow_paid: bool = False
     sadcaptcha_api_key: str | None = Field(default=None, repr=False, exclude=True)
     twocaptcha_api_key: str | None = Field(default=None, repr=False, exclude=True)
     captcha_cdp_url: str = "http://127.0.0.1:9227"
@@ -152,6 +153,8 @@ def load_config() -> OmniConfig:
             data[field] = float(value)
     if value := os.environ.get("OMNISIFT_TIKTOK_BROWSER_STATEFUL"):
         data["tiktok_browser_stateful"] = value.lower() not in ("0", "false", "off")
+    if value := os.environ.get("OMNISIFT_CAPTCHA_ALLOW_PAID"):
+        data["captcha_allow_paid"] = value.lower() in ("1", "true", "on")
 
     if mirrors := os.environ.get("OMNISIFT_NITTER_MIRRORS"):
         data["nitter_mirrors"] = [m.strip().rstrip("/") for m in mirrors.split(",") if m.strip()]

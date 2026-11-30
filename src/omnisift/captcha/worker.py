@@ -37,7 +37,9 @@ async def run_due(client) -> list[dict]:
             expired["closed"], expired["retry_after"] = True, None
             store.save(expired)
     if config.captcha_mode != "auto" or not (
-        config.sadcaptcha_api_key or config.twocaptcha_api_key
+        config.captcha_primary == "local"
+        or config.captcha_fallback == "local"
+        or (config.captcha_allow_paid and (config.sadcaptcha_api_key or config.twocaptcha_api_key))
     ):
         return [{"status": "not_ready", "reason": "configure_captcha_mode_and_provider_key"}]
     reports = []

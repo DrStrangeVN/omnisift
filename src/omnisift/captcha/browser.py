@@ -124,6 +124,13 @@ class BrowserExecutor:
         handle, track, bg = current["handle"], current["track"], current["background"]
         if "angle" in answer:
             distance = answer["angle"] / 360 * (track["width"] - handle["width"])
+        elif "local_gap_proportion" in answer:
+            piece = current["piece"]
+            distance = (
+                bg["x"]
+                + answer["local_gap_proportion"] * bg["width"]
+                - (piece["x"] + piece["width"] * answer["piece_centre_proportion"])
+            )
         elif "gap_x" in answer:
             piece = current["piece"]
             distance = bg["x"] + answer["gap_x"] - (piece["x"] + piece["width"] / 2)
