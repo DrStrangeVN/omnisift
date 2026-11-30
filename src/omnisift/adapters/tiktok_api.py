@@ -160,7 +160,18 @@ def parse_bridge_comments_network_body(
 
     if sc not in (0, 200, None) and not raw_comments:
         low = status_msg.lower()
-        if sc == 8 or any(k in low for k in ("login", "auth", "captcha", "verify")):
+        if any(
+            k in low
+            for k in (
+                "captcha",
+                "puzzle",
+                "slider",
+                "verify you are human",
+                "human verification",
+            )
+        ):
+            return [], None, False, ErrorCode.CAPTCHA_REQUIRED, status_msg or f"status_code={sc}"
+        if sc == 8 or any(k in low for k in ("login", "auth", "verify")):
             return [], None, False, ErrorCode.AUTH_WALL, status_msg or f"status_code={sc}"
         if sc == 429 or "rate" in low:
             return (

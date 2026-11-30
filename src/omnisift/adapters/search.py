@@ -426,13 +426,30 @@ async def multi_search(
         if (
             not any_clean
             and len(chosen) == 1
-            and single_meta.get("error_code") == ErrorCode.UNSUPPORTED
+            and single_meta.get("error_code")
+            in (ErrorCode.UNSUPPORTED, ErrorCode.CAPTCHA_REQUIRED, ErrorCode.AUTH_WALL)
         ):
-            err_code = ErrorCode.UNSUPPORTED
+            err_code = ErrorCode(str(single_meta["error_code"]))
+        elif not any_clean and any(e.code == ErrorCode.CAPTCHA_REQUIRED for e in all_errors):
+            err_code = ErrorCode.CAPTCHA_REQUIRED
+        elif not any_clean and any(e.code == ErrorCode.AUTH_WALL for e in all_errors):
+            err_code = ErrorCode.AUTH_WALL
         elif not any_clean and any(e.code == ErrorCode.RATE_LIMITED for e in all_errors):
             err_code = ErrorCode.RATE_LIMITED
         elif not any_clean and any(e.code == ErrorCode.SESSION_EXPIRED for e in all_errors):
             err_code = ErrorCode.SESSION_EXPIRED
+
+        specific_msg = (
+            all_errors[0].message
+            if (
+                len(chosen) == 1
+                and all_errors
+                and all_errors[0].message
+                and err_code
+                in (ErrorCode.UNSUPPORTED, ErrorCode.CAPTCHA_REQUIRED, ErrorCode.AUTH_WALL)
+            )
+            else None
+        )
         return ScrapeResult(
             ok=False,
             platform=Platform.SEARCH,
@@ -441,7 +458,7 @@ async def multi_search(
             error_message=(
                 "Các nguồn tìm kiếm thực thi xong nhưng không có kết quả khớp."
                 if err_code == ErrorCode.NO_RESULTS
-                else "Các nguồn tìm kiếm đều gặp lỗi hoặc bị giới hạn."
+                else (specific_msg or "Các nguồn tìm kiếm đều gặp lỗi hoặc bị giới hạn.")
             ),
             provider_errors=all_errors,
             degraded=bool(all_errors),

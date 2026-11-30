@@ -626,7 +626,7 @@ async def omnisift_status() -> str:
     bridge_ready = bool(bridge.get("bridge_connected") is True)
     return json.dumps(
         {
-            "version": "0.5.0rc3",
+            "version": "0.5.0rc4",
             "tools_count": 16,
             "mode": "local-bridge" if bridge_ready else "cloud-zero-login",
             "cache": client.cache.stats(),

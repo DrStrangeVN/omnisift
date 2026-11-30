@@ -74,6 +74,22 @@ class UpstreamPayloadError(ValueError):
         self.message = message
 
 
+def _is_captcha_signal(low: str) -> bool:
+    """Detect explicit CAPTCHA/puzzle/slider signals without conflating plain login 2FA/verify."""
+    return any(
+        k in low
+        for k in (
+            "captcha",
+            "puzzle",
+            "slider",
+            "verify you are human",
+            "human verification",
+            "bot check",
+            "anti-bot",
+        )
+    )
+
+
 def detect_error_envelope(
     payload: Any,
     *,
@@ -116,8 +132,10 @@ def detect_error_envelope(
             return ErrorCode.RATE_LIMITED, msg
         if "expired" in low:
             return ErrorCode.SESSION_EXPIRED, msg
+        if _is_captcha_signal(low):
+            return ErrorCode.CAPTCHA_REQUIRED, msg
         if code_val == 8 or any(
-            k in low for k in ("auth", "login", "captcha", "challenge", "verify", "permission")
+            k in low for k in ("auth", "login", "challenge", "verify", "permission")
         ):
             return ErrorCode.AUTH_WALL, msg
         if "blocked" in low or "forbidden" in low:
@@ -552,12 +570,14 @@ def parse_bridge_search_network_body(
     msg = str(body.get("status_msg") or body.get("statusMsg") or "").strip()
     if sc not in (0, 200, None):
         low = msg.lower()
-        if sc == 8 or any(k in low for k in ("login", "auth", "captcha", "verify")):
+        if _is_captcha_signal(low):
+            return [], None, ErrorCode.CAPTCHA_REQUIRED, msg or f"TikTok search status_code={sc}"
+        if sc == 8 or any(k in low for k in ("login", "auth", "verify")):
             return [], None, ErrorCode.AUTH_WALL, msg or f"TikTok search status_code={sc}"
         if sc == 429 or "rate" in low:
             return [], None, ErrorCode.RATE_LIMITED, msg or "TikTok search rate limited"
         return [], None, ErrorCode.UPSTREAM_UNAVAILABLE, msg or f"TikTok search status_code={sc}"
-    return [], None, ErrorCode.NO_RESULTS, "Không có video TikTok nào khớp truy vấn."
+    return [], next_cursor, ErrorCode.NO_RESULTS, "Không có video TikTok nào khớp truy vấn."
 
 
 def parse_bridge_search_dom_rows(

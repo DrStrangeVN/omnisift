@@ -98,12 +98,14 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
 
 def ingest_search(state: dict, body: dict) -> None:
     from omnisift.adapters.tiktok_browser import (
+        _is_captcha_signal,
         detect_error_envelope,
         parse_bridge_search_network_body,
     )
 
     sc = body.get("status_code", body.get("statusCode", 0))
     msg = str(body.get("status_msg") or body.get("statusMsg") or body.get("message") or "").strip()
+    low_msg = msg.lower()
     failure = detect_error_envelope(body)
     if failure and (
         failure[0]
@@ -114,16 +116,21 @@ def ingest_search(state: dict, body: dict) -> None:
             ErrorCode.RATE_LIMITED,
         )
         or any(
-            k in msg.lower()
+            k in low_msg
             for k in ("auth", "login", "captcha", "verify", "challenge", "blocked", "rate")
         )
     ):
+        err_code = (
+            ErrorCode.CAPTCHA_REQUIRED
+            if (_is_captcha_signal(low_msg) or failure[0] == ErrorCode.CAPTCHA_REQUIRED)
+            else failure[0]
+        )
         reason = (
             f"upstream_search_status_code={sc}"
             if sc not in (0, 200, None)
             else "upstream_search_error"
         )
-        raise FlowError(failure[0], reason)
+        raise FlowError(err_code, reason)
 
     raw_list = body.get("data", body.get("item_list", body.get("items")))
     items: list[IntelItem] = []
@@ -133,6 +140,7 @@ def ingest_search(state: dict, body: dict) -> None:
         items, next_cur, code, _ = parse_bridge_search_network_body(body, limit=10000)
 
     if items:
+        state["empty_pages"] = 0
         for item in items:
             push(state, item)
         if sc not in (0, 200, None):
@@ -158,7 +166,19 @@ def ingest_search(state: dict, body: dict) -> None:
         raise FlowError(ErrorCode.PARSE_ERROR, "search_schema_invalid")
     if code not in (ErrorCode.NONE, ErrorCode.NO_RESULTS):
         raise FlowError(code, f"search_upstream_error:status_code={sc}")
-    state["root_cursor"], state["root_done"] = None, True
+
+    has_more = bool(body.get("has_more"))
+    raw_cur = body.get("cursor")
+    adv_cur = str(raw_cur) if (has_more and raw_cur not in (None, "")) else None
+    if has_more:
+        if adv_cur is None or adv_cur == str(state["root_cursor"]):
+            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "cursor_no_progress")
+        state["empty_pages"] = int(state.get("empty_pages", 0)) + 1
+        if state["empty_pages"] >= 5:
+            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "empty_pages_limit")
+        state["root_cursor"], state["root_done"] = adv_cur, False
+    else:
+        state["root_cursor"], state["root_done"] = None, True
 
 
 class BrowserFlow:

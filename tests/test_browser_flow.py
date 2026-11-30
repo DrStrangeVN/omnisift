@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -384,7 +385,7 @@ async def test_s1_ingest_search_mixed_403_and_error_classifications(
     _, s_cap = store.create("search", "AI tools", False)
     with pytest.raises(FlowError) as err_cap:
         ingest_search(s_cap, {**page1, "status_msg": "Please verify captcha"})
-    assert err_cap.value.code == ErrorCode.AUTH_WALL
+    assert err_cap.value.code == ErrorCode.CAPTCHA_REQUIRED
 
     # 3) Clean status_code=0 -> ok, not degraded, no provider_errors
     monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
@@ -516,3 +517,136 @@ async def test_s2_invalid_and_numeric_cursors_reject_without_legacy_fallback(
     )
     await tt_mod.fetch_tiktok_comments_by_url(svc_ctx, URL, limit=5, cursor="25")
     assert svc_spy.await_count == 1
+
+
+async def test_n1_captcha_vs_login_expired_rate_limit_classification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N1: Envelope CAPTCHA classifies as CAPTCHA_REQUIRED with retry_after; bare verify/login stays AUTH_WALL."""
+    monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "disconnect", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "command", AsyncMock())
+
+    ctx = AdapterContext(config=OmniConfig(home_dir=tmp_path), http=None)
+
+    async def run_case(payload: dict) -> Any:
+        monkeypatch.setattr(BrowserFlow, "next_body", AsyncMock(return_value=payload))
+        return await collect(ctx, "search", "AI tools", limit=5, max_pages=1)
+
+    res_cap = await run_case(
+        {"status_code": 403, "status_msg": "Please verify captcha", "data": []}
+    )
+    assert res_cap.error_code == ErrorCode.CAPTCHA_REQUIRED
+    assert res_cap.incomplete is True
+    assert res_cap.next_cursor is not None
+    assert res_cap.progress["retry_after"] is not None
+
+    # Bare "verify" for account/login verification must NOT be conflated with CAPTCHA
+    res_verify_login = await run_case(
+        {"status_code": 403, "status_msg": "Please verify your login", "data": []}
+    )
+    assert res_verify_login.error_code == ErrorCode.AUTH_WALL
+    assert res_verify_login.progress["retry_after"] is None
+
+    res_login = await run_case({"status_code": 8, "status_msg": "login required", "data": []})
+    assert res_login.error_code == ErrorCode.AUTH_WALL
+    assert res_login.progress["retry_after"] is None
+
+    res_exp = await run_case({"status_code": 401, "status_msg": "session expired", "data": []})
+    assert res_exp.error_code == ErrorCode.SESSION_EXPIRED
+    assert res_exp.progress["retry_after"] is None
+
+    res_rl = await run_case({"status_code": 429, "status_msg": "rate limit exceeded", "data": []})
+    assert res_rl.error_code == ErrorCode.RATE_LIMITED
+    assert res_rl.progress["retry_after"] is None
+
+
+async def test_n2_empty_and_nonvideo_search_pages_preserve_cursor_and_advance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N2: Empty/type=2 search page with has_more=1 & progressing cursor preserves cursor instead of fake complete."""
+    monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "disconnect", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "command", AsyncMock())
+
+    ctx = AdapterContext(config=OmniConfig(home_dir=tmp_path), http=None)
+    page_empty = {"status_code": 0, "data": [], "cursor": 12, "has_more": 1}
+    page_nonvideo = {
+        "status_code": 0,
+        "data": [{"type": 2, "user_list": []}],
+        "cursor": 12,
+        "has_more": 1,
+    }
+    page_videos = {
+        "status_code": 0,
+        "cursor": 24,
+        "has_more": 0,
+        "data": [
+            {
+                "type": 1,
+                "item": {
+                    "id": "8100",
+                    "desc": "Page 2 video",
+                    "createTime": 1796000200,
+                    "author": {"uniqueId": "p2user"},
+                },
+            }
+        ],
+    }
+
+    # 1) max_pages=2 advances cleanly past empty page 1 and non-video page 1
+    for p1 in (page_empty, page_nonvideo):
+        monkeypatch.setattr(BrowserFlow, "next_body", AsyncMock(side_effect=[p1, page_videos]))
+        res = await collect(ctx, "search", "AI tools", limit=5, max_pages=2)
+        assert res.ok is True
+        assert [i.id for i in res.items] == ["8100"]
+        assert res.incomplete is False
+        assert res.next_cursor is None
+        assert res.progress["stop_reason"] == "complete"
+
+    # 2) max_pages=1 stops with incomplete=True, page_limit, valid cursor -> resume returns page 2
+    for p1 in (page_empty, page_nonvideo):
+        monkeypatch.setattr(BrowserFlow, "next_body", AsyncMock(side_effect=[p1, page_videos]))
+        r1 = await collect(ctx, "search", "AI tools", limit=5, max_pages=1)
+        assert r1.ok is False
+        assert r1.error_code == ErrorCode.NO_RESULTS
+        assert r1.incomplete is True
+        assert r1.progress["roots_complete"] is False
+        assert r1.progress["stop_reason"] == "page_limit"
+        assert r1.next_cursor and r1.next_cursor.startswith("os1_")
+
+        r2 = await collect(ctx, "search", "AI tools", limit=5, cursor=r1.next_cursor, max_pages=1)
+        assert r2.ok is True
+        assert [i.id for i in r2.items] == ["8100"]
+        assert r2.incomplete is False
+        assert r2.progress["stop_reason"] == "complete"
+
+    # 3) has_more=0 + empty data ends honestly as complete
+    monkeypatch.setattr(
+        BrowserFlow,
+        "next_body",
+        AsyncMock(return_value={"status_code": 0, "data": [], "cursor": 0, "has_more": 0}),
+    )
+    r_done = await collect(ctx, "search", "AI tools", limit=5, max_pages=1)
+    assert r_done.ok is False and r_done.error_code == ErrorCode.NO_RESULTS
+    assert r_done.incomplete is False and r_done.next_cursor is None
+    assert r_done.progress["stop_reason"] == "complete"
+
+    # 4) Stuck cursor with has_more=1 stops with cursor_no_progress
+    monkeypatch.setattr(
+        BrowserFlow,
+        "next_body",
+        AsyncMock(return_value={"status_code": 0, "data": [], "cursor": 0, "has_more": 1}),
+    )
+    r_stuck = await collect(ctx, "search", "AI tools", limit=5, max_pages=1)
+    assert r_stuck.error_code == ErrorCode.UPSTREAM_UNAVAILABLE
+    assert r_stuck.progress["stop_reason"] == "cursor_no_progress"
+
+    # 5) Invalid data container schema raises PARSE_ERROR
+    monkeypatch.setattr(
+        BrowserFlow,
+        "next_body",
+        AsyncMock(return_value={"status_code": 0, "data": {}, "has_more": 0}),
+    )
+    r_bad = await collect(ctx, "search", "AI tools", limit=5, max_pages=1)
+    assert r_bad.error_code == ErrorCode.PARSE_ERROR
