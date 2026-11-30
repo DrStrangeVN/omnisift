@@ -853,7 +853,7 @@ wheels = [
 
 [[package]]
 name = "omnisift"
-version = "0.4.4"
+version = "0.5.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -871,6 +871,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+captcha = [
+    { name = "playwright" },
+]
 tiktok-api = [
     { name = "tiktokapi" },
 ]
@@ -892,6 +895,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "lxml", specifier = ">=6.2.1" },
     { name = "mcp", specifier = ">=2.3.0" },
+    { name = "playwright", marker = "extra == 'captcha'", specifier = ">=1.65.2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "tiktokapi", marker = "extra == 'tiktok-api'", specifier = ">=7.3.6" },
@@ -899,7 +903,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.29.3" },
     { name = "youtube-transcript-api", specifier = ">=1.2.5" },
 ]
-provides-extras = ["tiktok-api"]
+provides-extras = ["tiktok-api", "captcha"]
 
 [package.metadata.requires-dev]
 dev = [

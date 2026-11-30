@@ -256,6 +256,16 @@ class CommentsInput(BaseModel):
     )
     limit: int = Field(default=20, ge=1, le=100)
     cursor: str | None = Field(default=None, description="Pagination cursor.")
+    include_replies: bool = Field(
+        default=False,
+        description="Collect root comments and reply threads via stateful Chrome Bridge.",
+    )
+    max_pages: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        description="Maximum upstream pages per call; resume using next_cursor.",
+    )
     response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
     use_cache: bool = Field(default=True)
 
@@ -582,6 +592,8 @@ async def omnisift_comments(params: CommentsInput) -> str:
         params.url,
         limit=params.limit,
         cursor=params.cursor,
+        include_replies=params.include_replies,
+        max_pages=params.max_pages,
         use_cache=params.use_cache,
     )
     return (
@@ -607,13 +619,14 @@ async def omnisift_status() -> str:
     import shutil
 
     from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
+    from omnisift.captcha.store import captcha_status
 
     client = OmniClient()
     bridge = await get_opencli_bridge_info(client.ctx)
     bridge_ready = bool(bridge.get("bridge_connected") is True)
     return json.dumps(
         {
-            "version": "0.4.4",
+            "version": "0.5.0rc1",
             "tools_count": 16,
             "mode": "local-bridge" if bridge_ready else "cloud-zero-login",
             "cache": client.cache.stats(),
@@ -634,6 +647,7 @@ async def omnisift_status() -> str:
                 "tiktok_service_configured": bool(client.config.tiktok_service_url),
             },
             "proxy_configured": bool(client.config.proxy_url),
+            "captcha": captcha_status(client.config),
         },
         indent=2,
     )

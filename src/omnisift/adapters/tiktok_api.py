@@ -111,6 +111,8 @@ def normalize_tiktok_comment(
     extra: dict[str, Any] = {"parent_video_id": str(video_id)}
     if parent_comment_id:
         extra["parent_comment_id"] = parent_comment_id
+    if (reply_to := raw.get("reply_to_reply_id")) and str(reply_to) != "0":
+        extra["reply_to_comment_id"] = str(reply_to)
     if sec_uid := (user.get("sec_uid") or user.get("secUid")):
         extra["author_sec_uid"] = str(sec_uid)
 
@@ -170,7 +172,9 @@ def parse_bridge_comments_network_body(
             )
         return [], None, False, ErrorCode.UPSTREAM_UNAVAILABLE, status_msg or f"status_code={sc}"
 
-    if not isinstance(raw_comments, list) or not raw_comments:
+    if not isinstance(raw_comments, list):
+        return [], None, has_more, ErrorCode.PARSE_ERROR, "Payload comments phải là array."
+    if not raw_comments:
         return [], None, False, ErrorCode.NO_RESULTS, "Video có 0 bình luận công khai."
 
     items: list[IntelItem] = []

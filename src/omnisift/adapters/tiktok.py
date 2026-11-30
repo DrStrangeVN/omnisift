@@ -653,6 +653,22 @@ async def search_tiktok(
     since_dt, until_dt = resolve_time_window(since, until, timezone)
     errors: list[ProviderError] = []
 
+    if ctx.config.tiktok_browser_stateful and chosen in ("auto", "browser", "opencli"):
+        from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
+        from omnisift.browser_flow import collect
+
+        bridge = await get_opencli_bridge_info(ctx)
+        if bridge.get("bridge_connected") or (cursor and cursor.startswith("os1_")):
+            result = await collect(
+                ctx, "search", query, limit=limit, cursor=cursor, max_pages=max_pages
+            )
+            result.items, missing = filter_items_by_window(result.items, since_dt, until_dt)
+            result.skipped_unverified_time = missing
+            result.ok = bool(result.items)
+            if not result.items and result.error_code == ErrorCode.NONE:
+                result.error_code = ErrorCode.NO_RESULTS
+            return result
+
     def _can_run(prov: str) -> bool:
         if cache is None:
             return True
@@ -1016,6 +1032,8 @@ async def fetch_tiktok_comments_by_url(
     *,
     limit: int = 20,
     cursor: str | None = None,
+    include_replies: bool = False,
+    max_pages: int = 3,
 ) -> ScrapeResult:
     """Resolve TikTok URL/shortlink and read comments via configured comments backend."""
     if not is_tiktok_url(url):
@@ -1048,5 +1066,29 @@ async def fetch_tiktok_comments_by_url(
             query_or_url=url,
             error_code=ErrorCode.UNSUPPORTED,
             error_message="Cần URL TikTok dạng /video/{id} hoặc /photo/{id} để đọc bình luận.",
+        )
+    if ctx.config.tiktok_browser_stateful and not ctx.config.tiktok_service_url:
+        from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
+        from omnisift.browser_flow import collect
+
+        bridge = await get_opencli_bridge_info(ctx)
+        if bridge.get("bridge_connected") or (cursor and cursor.startswith("os1_")):
+            return await collect(
+                ctx,
+                "comments",
+                target,
+                limit=limit,
+                cursor=cursor,
+                include_replies=include_replies,
+                max_pages=max_pages,
+            )
+    if include_replies:
+        return ScrapeResult(
+            ok=False,
+            platform=Platform.TIKTOK,
+            query_or_url=target,
+            error_code=ErrorCode.UNSUPPORTED,
+            incomplete=True,
+            error_message="include_replies requires the stateful Chrome Bridge backend",
         )
     return await fetch_tiktok_comments(ctx, m.group("id"), target, limit=limit, cursor=cursor)

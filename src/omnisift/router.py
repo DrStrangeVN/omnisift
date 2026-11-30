@@ -276,6 +276,7 @@ class OmniClient:
                 "tz": timezone,
                 "backend": backend,
                 "tiktok_search_backend": self.config.tiktok_search_backend,
+                "tiktok_browser_stateful": self.config.tiktok_browser_stateful,
                 "x_backend": self.config.x_backend,
                 "cursor": cursor,
                 "max_pages": max_pages,
@@ -309,17 +310,35 @@ class OmniClient:
         *,
         limit: int = 20,
         cursor: str | None = None,
+        include_replies: bool = False,
+        max_pages: int = 3,
         use_cache: bool = True,
     ) -> ScrapeResult:
         """Fetch comments for a supported social post/video URL (e.g. TikTok)."""
-        key = CacheStore.make_key("comments", url, {"limit": limit, "cursor": cursor})
+        key = CacheStore.make_key(
+            "comments",
+            url,
+            {
+                "limit": limit,
+                "cursor": cursor,
+                "include_replies": include_replies,
+                "max_pages": max_pages,
+            },
+        )
         if use_cache and (cached := self.cache.get(key)):
             res = ScrapeResult.model_validate(cached)
             res.cached = True
             return res
 
         if is_tiktok_url(url):
-            res = await fetch_tiktok_comments_by_url(self.ctx, url, limit=limit, cursor=cursor)
+            res = await fetch_tiktok_comments_by_url(
+                self.ctx,
+                url,
+                limit=limit,
+                cursor=cursor,
+                include_replies=include_replies,
+                max_pages=max_pages,
+            )
         else:
             res = ScrapeResult(
                 ok=False,

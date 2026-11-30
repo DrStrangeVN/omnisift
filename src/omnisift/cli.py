@@ -421,16 +421,87 @@ def comments(
     url: str = typer.Argument(..., help="TikTok video/photo URL to read comments from."),
     limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
     cursor: str | None = typer.Option(None, "--cursor", help="Pagination cursor."),
+    include_replies: bool = typer.Option(
+        False, "--include-replies", help="Read reply threads as well as root comments."
+    ),
+    max_pages: int = typer.Option(3, "--max-pages", min=1, max=20),
     fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
     out: Path | None = typer.Option(None, "--out", "-o"),
     no_cache: bool = typer.Option(False, "--no-cache"),
 ) -> None:
     """Fetch comments for a supported video/post URL (read-only)."""
     client = OmniClient()
-    res = asyncio.run(client.comments(url, limit=limit, cursor=cursor, use_cache=not no_cache))
+    res = asyncio.run(
+        client.comments(
+            url,
+            limit=limit,
+            cursor=cursor,
+            include_replies=include_replies,
+            max_pages=max_pages,
+            use_cache=not no_cache,
+        )
+    )
     _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
     if not res.ok:
         raise typer.Exit(code=1)
+
+
+@app.command("captcha-jobs")
+def captcha_jobs(
+    run_due: bool = typer.Option(
+        False, "--run-due", help="Resume due jobs; may use configured paid providers."
+    ),
+    watch: bool = typer.Option(False, "--watch", help="Poll due jobs until interrupted."),
+) -> None:
+    """List paused browser jobs or run bounded recovery retries in the foreground."""
+    from omnisift.captcha.worker import job_summaries
+    from omnisift.captcha.worker import run_due as resume_due
+
+    client = OmniClient()
+
+    async def worker():
+        while True:
+            data = await resume_due(client) if run_due or watch else job_summaries(client.config)
+            typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+            if not watch or (data and data[0].get("status") == "not_ready"):
+                return
+            await asyncio.sleep(30)
+
+    asyncio.run(worker())
+
+
+@app.command("captcha-setup")
+def captcha_setup(
+    provider: str = typer.Option("sadcaptcha", "--provider", help="sadcaptcha or 2captcha"),
+) -> None:
+    """Save a provider key privately and enable bounded automatic recovery."""
+    import os
+    import tempfile
+
+    if provider not in ("sadcaptcha", "2captcha"):
+        raise typer.BadParameter("provider must be sadcaptcha or 2captcha")
+    key = typer.prompt("Provider API key", hide_input=True).strip()
+    if not key:
+        raise typer.BadParameter("API key must not be empty")
+    config = load_config()
+    path = config.config_file
+    existing = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(existing, dict):
+        raise typer.BadParameter("Existing config must be a JSON object")
+    existing["sadcaptcha_api_key" if provider == "sadcaptcha" else "twocaptcha_api_key"] = key
+    existing["captcha_mode"] = "auto"
+    existing["captcha_primary"] = provider
+    fd, name = tempfile.mkstemp(prefix=".captcha-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(existing, stream, ensure_ascii=False, indent=2)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+    typer.echo(
+        "Key saved with private permissions. Automatic recovery enabled; no provider request made."
+    )
 
 
 @app.command()
@@ -498,7 +569,7 @@ def doctor() -> None:
     )
 
     report = {
-        "omnisift_version": "0.4.4",
+        "omnisift_version": "0.5.0rc1",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",

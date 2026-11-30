@@ -293,6 +293,7 @@ async def multi_search(
                 "incomplete": res.incomplete,
                 "next_cursor": res.next_cursor,
                 "error_code": res.error_code,
+                "progress": res.progress,
             }
             return (
                 res.items,
@@ -411,6 +412,8 @@ async def multi_search(
     filtered, missing_ts = filter_items_by_window(merged, since_dt, until_dt)
 
     single_meta = source_meta.get(chosen[0], {}) if len(chosen) == 1 else {}
+    raw_progress = single_meta.get("progress")
+    single_progress = raw_progress if isinstance(raw_progress, dict) else {}
     cov = str(single_meta.get("coverage") or "global")
     next_cur_raw = single_meta.get("next_cursor")
     next_cur = str(next_cur_raw) if isinstance(next_cur_raw, str) and next_cur_raw else None
@@ -445,6 +448,8 @@ async def multi_search(
             incomplete=is_incomplete,
             coverage=cov,
             skipped_unverified_time=missing_ts,
+            next_cursor=next_cur,
+            progress=single_progress,
         )
 
     return ScrapeResult(
@@ -458,5 +463,6 @@ async def multi_search(
         incomplete=is_incomplete,
         coverage=cov,
         next_cursor=next_cur,
+        progress=single_progress,
         skipped_unverified_time=missing_ts,
     )

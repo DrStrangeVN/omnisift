@@ -1,0 +1,431 @@
+"""Stateful TikTok page collection, buffered continuation and CAPTCHA recovery."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+from typing import Any
+from urllib.parse import parse_qs, quote, urlsplit
+
+from omnisift.adapters.base import AdapterContext
+from omnisift.captcha.browser import DETECT_JS, BrowserExecutor
+from omnisift.captcha.capture import NetworkCapture
+from omnisift.captcha.manager import recover
+from omnisift.captcha.store import TOKEN, CheckpointStore
+from omnisift.models import ErrorCode, IntelItem, Platform, ProviderError, ScrapeResult
+
+
+class FlowError(Exception):
+    def __init__(self, code: ErrorCode, reason: str):
+        self.code, self.reason = code, reason
+
+
+def push(state: dict, item: IntelItem, *, reply: bool = False) -> None:
+    if not item.id:
+        raise FlowError(ErrorCode.PARSE_ERROR, "record_id_missing")
+    if item.id in state["seen"]:
+        return
+    state["seen"].append(item.id)
+    state["buffer"].append(item.model_dump(mode="json"))
+    state["replies" if reply else "roots"] += 1
+
+
+def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> None:
+    from omnisift.adapters.tiktok_api import normalize_tiktok_comment
+    from omnisift.adapters.tiktok_browser import detect_error_envelope
+
+    if failure := detect_error_envelope(body):
+        raise FlowError(failure[0], "upstream_comment_error")
+    if not isinstance(body.get("comments"), list):
+        raise FlowError(ErrorCode.PARSE_ERROR, "comments_schema_invalid")
+    video_url = state["target"]
+    video_id = video_url.rstrip("/").split("/")[-1]
+    for raw in body["comments"]:
+        if not isinstance(raw, dict):
+            raise FlowError(ErrorCode.PARSE_ERROR, "comment_schema_invalid")
+        record = dict(raw)
+        if parent:
+            record["reply_id"] = parent["id"]
+        item = normalize_tiktok_comment(
+            record, video_id, strategy="browser_network", video_url=video_url
+        )
+        push(state, item, reply=parent is not None)
+        if parent is None and state["include_replies"]:
+            previews = raw.get("reply_comment") or []
+            if not isinstance(previews, list):
+                raise FlowError(ErrorCode.PARSE_ERROR, "reply_preview_schema_invalid")
+            thread = next((t for t in state["threads"] if t["id"] == item.id), None)
+            if thread is None:
+                thread: dict[str, Any] = {
+                    "id": item.id,
+                    "text": item.text,
+                    "handle": item.author.handle if item.author else None,
+                    "cursor": None,
+                    "done": False,
+                    "opened": False,
+                    "expected": item.metrics.replies if item.metrics else None,
+                }
+                state["threads"].append(thread)
+            for preview in previews:
+                record = dict(preview)
+                record["reply_id"] = item.id
+                reply = normalize_tiktok_comment(
+                    record, video_id, strategy="browser_network", video_url=video_url
+                )
+                push(state, reply, reply=True)
+            thread["done"] = thread["expected"] is not None and len(previews) >= thread["expected"]
+    more = bool(body.get("has_more"))
+    next_cur = body.get("cursor")
+    if more and (
+        next_cur is None
+        or str(next_cur) == str(parent["cursor"] if parent else state["root_cursor"])
+    ):
+        raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "cursor_no_progress")
+    if parent:
+        parent["cursor"], parent["done"] = str(next_cur), not more
+    else:
+        state["root_cursor"], state["root_done"] = str(next_cur), not more
+
+
+def ingest_search(state: dict, body: dict) -> None:
+    from omnisift.adapters.tiktok_browser import (
+        detect_error_envelope,
+        parse_bridge_search_network_body,
+    )
+
+    if failure := detect_error_envelope(body):
+        raise FlowError(failure[0], "upstream_search_error")
+    if not isinstance(body.get("data", body.get("item_list", body.get("items"))), list):
+        raise FlowError(ErrorCode.PARSE_ERROR, "search_schema_invalid")
+    items, next_cur, code, _ = parse_bridge_search_network_body(body, limit=10000)
+    if code not in (ErrorCode.NONE, ErrorCode.NO_RESULTS):
+        raise FlowError(code, "search_upstream_error")
+    for item in items:
+        push(state, item)
+    if next_cur is not None and next_cur == state["root_cursor"]:
+        raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "cursor_no_progress")
+    state["root_cursor"], state["root_done"] = next_cur, next_cur is None
+
+
+class BrowserFlow:
+    def __init__(self, ctx: AdapterContext, state: dict, store: CheckpointStore):
+        self.ctx, self.state, self.store = ctx, state, store
+        self.remaining_seconds = ctx.config.tiktok_operation_timeout_seconds
+        self.executor = None
+        self.capture = None
+
+    async def attach_capture(self):
+        try:
+            self.executor = await BrowserExecutor(
+                self.ctx.config.captcha_cdp_url, self.state["target_id"]
+            ).__aenter__()
+        except ValueError as exc:
+            raise FlowError(ErrorCode.UNSUPPORTED, str(exc)) from None
+        self.capture = NetworkCapture(self.executor.page)
+        await self.capture.start()
+
+    async def disconnect(self):
+        if self.capture:
+            await self.capture.close()
+        if self.executor:
+            await self.executor.__aexit__()
+
+    async def command(self, *args: str, timeout_sec: float = 10) -> dict:
+        from omnisift.adapters.tiktok_browser import run_opencli_browser_json
+
+        result, code, _ = await run_opencli_browser_json(
+            self.ctx, [*args, "--session", self.state["session"]], timeout_sec=timeout_sec
+        )
+        if code != ErrorCode.NONE or result is None:
+            raise FlowError(code, f"browser_{args[0]}_failed")
+        return result
+
+    async def evaluate(self, expression: str) -> dict:
+        result = await self.command("eval", expression)
+        data = result.get("data")
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                raise FlowError(ErrorCode.PARSE_ERROR, "browser_eval_schema_invalid") from None
+        if not isinstance(data, dict):
+            raise FlowError(ErrorCode.PARSE_ERROR, "browser_eval_schema_invalid")
+        return data
+
+    async def check(self) -> None:
+        data = await self.evaluate(f"JSON.stringify(({DETECT_JS})())")
+        url = urlsplit(data.get("url", ""))
+        if url.hostname not in ("www.tiktok.com", "tiktok.com"):
+            raise FlowError(ErrorCode.UNSUPPORTED, "checkpoint_target_changed")
+        if data.get("login"):
+            raise FlowError(ErrorCode.AUTH_WALL, "login_required")
+        if self.state["operation"] == "comments":
+            if url.path.rstrip("/") != urlsplit(self.state["target"]).path.rstrip("/"):
+                raise FlowError(ErrorCode.UNSUPPORTED, "checkpoint_target_changed")
+        elif url.path != "/search" or parse_qs(url.query).get("q", [""])[0] != self.state["target"]:
+            raise FlowError(ErrorCode.UNSUPPORTED, "checkpoint_target_changed")
+        if data.get("captcha"):
+            # Recovery gets its own deadline. Collector polling time excludes recovery.
+            before = time.monotonic()
+            outcome = await recover(self.ctx.config, self.state, self.store)
+            self.remaining_seconds += time.monotonic() - before
+            if outcome != "cleared":
+                raise FlowError(ErrorCode.CAPTCHA_REQUIRED, outcome)
+
+    async def start(self) -> None:
+        s = self.state
+        if s["started"]:
+            await self.attach_capture()
+            await self.check()
+        else:
+            url = (
+                f"https://www.tiktok.com/search?q={quote(s['target'])}"
+                if s["operation"] == "search"
+                else s["target"]
+            )
+            # Arm capture before navigation: TikTok can prefetch comments during
+            # initial render, before the comment panel is clicked.
+            result = await self.command(
+                "open",
+                "https://www.tiktok.com/robots.txt",
+                "--window",
+                "background",
+                timeout_sec=25,
+            )
+            s["target_id"] = (result.get("data") or {}).get("page")
+            await self.attach_capture()
+            await self.evaluate(
+                "location.assign(" + json.dumps(url) + "); JSON.stringify({navigating:true})"
+            )
+            s["started"] = True
+            self.store.save(s)
+            await self.command("wait", "time", "2", timeout_sec=5)
+            await self.check()
+        if s["operation"] == "comments" and not s.get("panel_opened"):
+            await self.command("click", '[data-e2e="comment-icon"]', "--nth", "0")
+            s["panel_opened"] = True
+            await self.check()
+
+    async def scroll(self, parent: dict | None) -> None:
+        if self.state["operation"] == "search":
+            expression = """(() => {
+                const last=[...document.querySelectorAll('a[href*="/video/"]')].at(-1);
+                if(last)last.scrollIntoView({block:'end'});
+                let p=last?.parentElement;
+                while(p && !(p.scrollHeight>p.clientHeight+10 && /auto|scroll/.test(getComputedStyle(p).overflowY)))p=p.parentElement;
+                if(p)p.scrollTop=p.scrollHeight;else window.scrollTo(0,document.documentElement.scrollHeight);
+                return JSON.stringify({scrolled:true});
+            })()"""
+        else:
+            selector = "comment-level-2" if parent else "comment-level-1"
+            expression = r"""(() => {
+                const rows=[...document.querySelectorAll('[data-e2e="SELECTOR"]')];
+                const last=rows.at(-1); if(!last)return JSON.stringify({scrolled:false});
+                last.scrollIntoView({block:'end'});
+                let p=last.parentElement;
+                while(p && !(p.scrollHeight>p.clientHeight+10 && /auto|scroll/.test(getComputedStyle(p).overflowY)))p=p.parentElement;
+                if(p)p.scrollTop=p.scrollHeight;
+                return JSON.stringify({scrolled:!!p});
+            })()""".replace("SELECTOR", selector)
+        await self.evaluate(expression)
+
+    async def open_thread(self, parent: dict) -> None:
+        data = json.dumps({"text": parent["text"], "handle": parent["handle"]}, ensure_ascii=True)
+        expression = r"""(() => {
+          const wanted=DATA;
+          const rows=[...document.querySelectorAll('[data-e2e="comment-level-1"]')].filter(e=>e.innerText.trim()===wanted.text);
+          const candidates=[];
+          for(const row of rows){
+            let p=row.parentElement;
+            for(let n=0;p&&n<8;n++,p=p.parentElement){
+              const roots=p.querySelectorAll('[data-e2e="comment-level-1"]');
+              if(roots.length>1)break;
+              const button=p.querySelector('[data-key-interaction="comment_view_replies"]');
+              if(button && (!wanted.handle || [...p.querySelectorAll('a[href]')].some(a=>new URL(a.href).pathname==='/@'+wanted.handle))){candidates.push(button);break;}
+            }
+          }
+          if(candidates.length!==1)return JSON.stringify({clicked:false});
+          candidates[0].scrollIntoView({block:'center'}); candidates[0].click();
+          return JSON.stringify({clicked:true});
+        })()""".replace("DATA", data)
+        result = await self.evaluate(expression)
+        if not result.get("clicked"):
+            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "reply_thread_not_found")
+        parent["opened"] = True
+
+    async def next_body(self, parent: dict | None) -> dict:
+        s = self.state
+        path = "/api/comment/list/reply/" if parent else "/api/comment/list/"
+        expected = parent["cursor"] if parent else s["root_cursor"]
+        if parent and not parent["opened"]:
+            await self.open_thread(parent)
+            await self.command("wait", "time", "2", timeout_sec=5)
+        elif expected not in (None, "0"):
+            await self.scroll(parent)
+            await self.command("wait", "time", "2", timeout_sec=5)
+        started = time.monotonic()
+        assert self.capture is not None
+        for _ in range(8):
+            await self.check()
+            if time.monotonic() - started > self.remaining_seconds:
+                break
+            for entry in self.capture.entries:
+                u = urlsplit(entry.get("url", ""))
+                q = parse_qs(u.query)
+                if s["operation"] == "search":
+                    if u.path not in ("/api/search/general/full/", "/api/search/item/full/"):
+                        continue
+                    position = q.get("offset", q.get("cursor", ["0"]))[0]
+                else:
+                    if u.path != path:
+                        continue
+                    video = q.get("aweme_id", q.get("item_id", [""]))[0]
+                    if video != s["target"].rstrip("/").split("/")[-1]:
+                        continue
+                    if parent and q.get("comment_id", [""])[0] != parent["id"]:
+                        continue
+                    position = q.get("cursor", ["0"])[0]
+                # The first reply request may skip inline previews (cursor=1,
+                # not 0). Learn that first position from the page's own request.
+                if expected is not None and str(position) != str(expected):
+                    continue
+                fingerprint = f"{entry.get('key')}:{entry.get('timestamp')}:{position}"
+                if fingerprint in s["processed"] or entry.get("status") != 200:
+                    continue
+                body = entry.get("body")
+                if isinstance(body, str):
+                    try:
+                        body = json.loads(body)
+                    except ValueError:
+                        raise FlowError(ErrorCode.PARSE_ERROR, "upstream_invalid_json") from None
+                if isinstance(body, dict):
+                    s["processed"].append(fingerprint)
+                    return body
+            await self.command("wait", "time", "1", timeout_sec=4)
+        raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "page_no_progress")
+
+
+async def collect(
+    ctx: AdapterContext,
+    operation: str,
+    target: str,
+    *,
+    limit: int = 20,
+    cursor: str | None = None,
+    include_replies: bool = False,
+    max_pages: int = 3,
+) -> ScrapeResult:
+    store = CheckpointStore(ctx.config)
+    try:
+        with store.lock():
+            if cursor:
+                state = store.load(cursor, operation, target, include_replies)
+                match = TOKEN.fullmatch(cursor)
+                assert match is not None
+                revision = int(match[2])
+                if revision < state["revision"]:
+                    cached = state["responses"].get(str(revision))
+                    if not cached or cached["limit"] != limit:
+                        raise ValueError("checkpoint_replay_limit_mismatch")
+                    return ScrapeResult.model_validate(cached["result"])
+            else:
+                _, state = store.create(operation, target, include_replies)
+                revision = 0
+            flow = BrowserFlow(ctx, state, store)
+            error = None
+            call_started = time.monotonic()
+            try:
+                await flow.start()
+                for _ in range(max_pages):
+                    if time.monotonic() - call_started > flow.remaining_seconds:
+                        raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "reading_deadline")
+                    if len(state["buffer"]) >= limit:
+                        break
+                    parent = None
+                    if state["root_done"]:
+                        parent = next((t for t in state["threads"] if not t["done"]), None)
+                        if not parent:
+                            break
+                    body = await flow.next_body(parent)
+                    if operation == "search":
+                        ingest_search(state, body)
+                    else:
+                        ingest_comments(state, body, parent=parent)
+                    store.save(state)
+            except FlowError as exc:
+                error = exc
+            except Exception:
+                error = FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "browser_session_unavailable")
+            finally:
+                await flow.disconnect()
+            pending = sum(not t["done"] for t in state["threads"])
+            items = [IntelItem.model_validate(i) for i in state["buffer"][:limit]]
+            state["buffer"] = state["buffer"][limit:]
+            complete = state["root_done"] and pending == 0 and not state["buffer"]
+            state["last_error"] = error.reason if error else None
+            state["retry_after"] = (
+                time.time() + 900 if error and error.code == ErrorCode.CAPTCHA_REQUIRED else None
+            )
+            state["revision"] += 1
+            resume = None if complete else store.token(state)
+            code = error.code if error else ErrorCode.NONE if items else ErrorCode.NO_RESULTS
+            result = ScrapeResult(
+                ok=bool(items),
+                platform=Platform.TIKTOK,
+                query_or_url=target,
+                items=items,
+                error_code=ErrorCode.NONE if items else code,
+                error_message=error.reason if error else None,
+                incomplete=not complete,
+                degraded=error is not None,
+                coverage="direct" if operation == "comments" else "global",
+                strategy_used="browser_network",
+                next_cursor=resume,
+                provider_errors=[
+                    ProviderError(provider="chrome_bridge", code=error.code, message=error.reason)
+                ]
+                if error
+                else [],
+                progress={
+                    "scope": "roots_and_replies"
+                    if include_replies
+                    else "roots"
+                    if operation == "comments"
+                    else "search",
+                    "roots_collected": state["roots"],
+                    "replies_collected": state["replies"],
+                    "roots_complete": state["root_done"],
+                    "threads_pending": pending,
+                    "buffered": len(state["buffer"]),
+                    "stop_reason": error.reason
+                    if error
+                    else "complete"
+                    if complete
+                    else "page_limit",
+                    "captcha_attempts": state["captcha_attempts"],
+                    "captcha_verified": state["captcha_verified"],
+                    "data_resumed_after_captcha": state["captcha_verified"] > 0
+                    and len(state["seen"])
+                    > state.get("captcha_verified_at_seen", len(state["seen"])),
+                    "retry_after": state["retry_after"],
+                },
+            )
+            state["responses"][str(revision)] = {
+                "limit": limit,
+                "result": result.model_dump(mode="json"),
+            }
+            store.save(state)
+            if complete:
+                with contextlib.suppress(FlowError):
+                    await flow.command("close", timeout_sec=5)
+            return result
+    except (ValueError, BlockingIOError) as exc:
+        return ScrapeResult(
+            ok=False,
+            platform=Platform.TIKTOK,
+            query_or_url=target,
+            error_code=ErrorCode.UNSUPPORTED,
+            incomplete=True,
+            error_message=str(exc) if isinstance(exc, ValueError) else "browser_flow_busy",
+        )

@@ -99,3 +99,35 @@ omnisift health
 - `OMNISIFT_TIKTOK_OPERATION_TIMEOUT_SECONDS` — Per-operation TikTok subprocess/API timeout (default `45.0`)
 - `OMNISIFT_FB_COOKIE` — Optional fallback cookie for Facebook
 - `GITHUB_TOKEN` — Optional GitHub token for higher REST rate limits
+
+
+## Stateful TikTok browser and CAPTCHA recovery (0.5.0rc1)
+
+This preview adds opaque continuation, a persistent item buffer, reply collection and bounded CAPTCHA recovery. Install the `captcha` extra for Playwright/CDP support. Keep OpenCLI Bridge connected to the same Chrome profile, with its loopback CDP endpoint available at `http://127.0.0.1:9227` (override with `OMNISIFT_CAPTCHA_CDP_URL`). The collector and solver attach to that browser.
+
+```bash
+uv tool install --force --editable '.[captcha]'
+omnisift comments 'https://www.tiktok.com/@cuong404.mmo/video/7658276451254324500' --include-replies --max-pages 10 --limit 100 --no-cache
+```
+
+Continue using exactly `next_cursor` returned by the preceding call, with the same URL/query and reply scope. `limit` counts all returned records, including replies when requested. `max_pages` bounds upstream work per call. Tokens keep unreturned items buffered; they are not raw numeric TikTok offsets. A repeated token with the same limit replays its stored result. Tokens expire after 30 minutes; the same dedicated browser tab must remain available. `progress` distinguishes root completion, pending reply threads, buffered items and failure reason. Set `OMNISIFT_TIKTOK_BROWSER_STATEFUL=false` only to explicitly select the legacy adapter, with its previous limitations.
+
+CAPTCHA recovery is off until configured. Save a provider key once without echoing it:
+
+```bash
+omnisift captcha-setup --provider sadcaptcha
+# Optional fallback key:
+omnisift captcha-setup --provider 2captcha
+omnisift captcha-jobs
+omnisift captcha-jobs --watch
+```
+
+`captcha-setup` atomically merges a key into the existing private config file and enables `captcha_mode=auto`. It does not create an account, purchase credit or call a provider. Setting up a second provider makes it primary; configure `captcha_primary` and `captcha_fallback` in JSON as desired. Environment alternatives: `OMNISIFT_SADCAPTCHA_API_KEY`, `OMNISIFT_2CAPTCHA_API_KEY`, plus `OMNISIFT_CAPTCHA_MODE=auto`.
+
+The implemented SadCaptcha adapter handles puzzle and rotation; the 2Captcha fallback handles puzzle via CoordinatesTask. Other subtypes return an unsupported recovery reason. Both require credit and may charge per attempt. Provider answers are applied and verified in the same tab. Login/2FA/private access is distinct from CAPTCHA. Failed recovery returns `CAPTCHA_REQUIRED`, `incomplete=true` and a checkpoint.
+
+The worker runs in the foreground, polls every 30 seconds, retries due paused jobs at most twice, and saves results as private JSONL under `~/.omnisift/browser-state/`. Installation does not install a LaunchAgent. Keep the worker and Chrome running for unattended recovery. A lost browser tab cannot be resumed as though the same session survived.
+
+Default limits: three paid submissions per checkpoint, 120 seconds per recovery, conservative reservation $0.005 per submission, $0.05 per job and $1 per UTC day shared across processes. Override with `OMNISIFT_CAPTCHA_MAX_ATTEMPTS`, `OMNISIFT_CAPTCHA_TIMEOUT_SECONDS`, `OMNISIFT_CAPTCHA_ATTEMPT_COST_USD`, `OMNISIFT_CAPTCHA_JOB_BUDGET_USD`, and `OMNISIFT_CAPTCHA_DAILY_BUDGET_USD`. Reservations are not invoices: configure an upper bound for the actual provider task price. Failed/uncertain requests keep their reservations. Keys, cookies and challenge images are excluded from status/results.
+
+Fixture tests and live TikTok proof are recorded separately. Test provider integration with a configured key before treating CAPTCHA recovery as operational. Solving a challenge does not make unavailable comments accessible.

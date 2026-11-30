@@ -50,6 +50,19 @@ class OmniConfig(BaseModel):
     tiktok_enrich_top: int = Field(default=5)
     tiktok_max_pages: int = Field(default=2)
     tiktok_operation_timeout_seconds: float = Field(default=45.0)
+    tiktok_browser_stateful: bool = True
+    captcha_mode: str = Field(default="off", pattern="^(off|auto)$")
+    captcha_primary: str = Field(default="sadcaptcha", pattern="^(sadcaptcha|2captcha)$")
+    captcha_fallback: str = Field(default="2captcha", pattern="^(none|sadcaptcha|2captcha)$")
+    sadcaptcha_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    twocaptcha_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    captcha_cdp_url: str = "http://127.0.0.1:9227"
+    captcha_max_attempts: int = Field(default=3, ge=1, le=5)
+    captcha_timeout_seconds: float = Field(default=120, ge=1, le=300)
+    captcha_attempt_cost_usd: float = Field(default=0.005, gt=0, le=1)
+    captcha_job_budget_usd: float = Field(default=0.05, ge=0, le=10)
+    captcha_daily_budget_usd: float = Field(default=1, ge=0, le=100)
+    browser_checkpoint_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
 
     @property
     def db_path(self) -> Path:
@@ -102,6 +115,12 @@ def load_config() -> OmniConfig:
         "OMNISIFT_TIKTOK_SERVICE_URL": "tiktok_service_url",
         "OMNISIFT_TIKTOK_SERVICE_TOKEN": "tiktok_service_token",
         "OMNISIFT_TIKTOK_SERVICE_FLAVOR": "tiktok_service_flavor",
+        "OMNISIFT_CAPTCHA_MODE": "captcha_mode",
+        "OMNISIFT_CAPTCHA_PRIMARY": "captcha_primary",
+        "OMNISIFT_CAPTCHA_FALLBACK": "captcha_fallback",
+        "OMNISIFT_SADCAPTCHA_API_KEY": "sadcaptcha_api_key",
+        "OMNISIFT_2CAPTCHA_API_KEY": "twocaptcha_api_key",
+        "OMNISIFT_CAPTCHA_CDP_URL": "captcha_cdp_url",
     }
     for env_key, field_name in env_map.items():
         val = os.environ.get(env_key)
@@ -112,6 +131,8 @@ def load_config() -> OmniConfig:
         ("OMNISIFT_CACHE_TTL", "cache_ttl_seconds"),
         ("OMNISIFT_TIKTOK_ENRICH_TOP", "tiktok_enrich_top"),
         ("OMNISIFT_TIKTOK_MAX_PAGES", "tiktok_max_pages"),
+        ("OMNISIFT_CAPTCHA_MAX_ATTEMPTS", "captcha_max_attempts"),
+        ("OMNISIFT_BROWSER_CHECKPOINT_TTL_SECONDS", "browser_checkpoint_ttl_seconds"),
     ):
         if raw_int := os.environ.get(int_env):
             with contextlib.suppress(ValueError):
@@ -120,6 +141,17 @@ def load_config() -> OmniConfig:
     if raw_float := os.environ.get("OMNISIFT_TIKTOK_OPERATION_TIMEOUT_SECONDS"):
         with contextlib.suppress(ValueError):
             data["tiktok_operation_timeout_seconds"] = float(raw_float)
+
+    for env, field in (
+        ("OMNISIFT_CAPTCHA_TIMEOUT_SECONDS", "captcha_timeout_seconds"),
+        ("OMNISIFT_CAPTCHA_ATTEMPT_COST_USD", "captcha_attempt_cost_usd"),
+        ("OMNISIFT_CAPTCHA_JOB_BUDGET_USD", "captcha_job_budget_usd"),
+        ("OMNISIFT_CAPTCHA_DAILY_BUDGET_USD", "captcha_daily_budget_usd"),
+    ):
+        if value := os.environ.get(env):
+            data[field] = float(value)
+    if value := os.environ.get("OMNISIFT_TIKTOK_BROWSER_STATEFUL"):
+        data["tiktok_browser_stateful"] = value.lower() not in ("0", "false", "off")
 
     if mirrors := os.environ.get("OMNISIFT_NITTER_MIRRORS"):
         data["nitter_mirrors"] = [m.strip().rstrip("/") for m in mirrors.split(",") if m.strip()]

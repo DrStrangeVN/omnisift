@@ -42,6 +42,7 @@ class ErrorCode(StrEnum):
     NOT_FOUND = "NOT_FOUND"
     PARSE_ERROR = "PARSE_ERROR"
     NETWORK_ERROR = "NETWORK_ERROR"
+    CAPTCHA_REQUIRED = "CAPTCHA_REQUIRED"
     UNSUPPORTED = "UNSUPPORTED"
 
 
@@ -161,6 +162,7 @@ class ScrapeResult(BaseModel):
     incomplete: bool = False
     coverage: str = Field(default="direct", description="direct | global | watchlist | archive")
     next_cursor: str | None = None
+    progress: dict[str, Any] = Field(default_factory=dict)
     provider_errors: list[ProviderError] = Field(default_factory=list)
     skipped_unverified_time: int = 0
     fetched_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
@@ -180,6 +182,9 @@ class ScrapeResult(BaseModel):
             meta_parts.append("**Incomplete:** `True`")
         if self.next_cursor:
             meta_parts.append(f"**Next Cursor:** `{self.next_cursor}`")
+        if self.progress:
+            meta_parts.append(f"**Stop:** `{self.progress.get('stop_reason', 'unknown')}`")
+            meta_parts.append(f"**Scope:** `{self.progress.get('scope', 'unknown')}`")
         if self.skipped_unverified_time:
             meta_parts.append(f"**Skipped (no timestamp):** `{self.skipped_unverified_time}`")
 

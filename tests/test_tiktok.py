@@ -64,6 +64,7 @@ class _FakeHttp:
 def _make_ctx(tmp_path: Path, http: Any = None, **cfg_overrides: Any) -> AdapterContext:
     cfg = OmniConfig(
         home_dir=tmp_path,
+        tiktok_browser_stateful=False,
         **cfg_overrides,
     )
     return AdapterContext(config=cfg, http=http or _FakeHttp(AsyncMock()))  # type: ignore[arg-type]
@@ -1401,7 +1402,7 @@ async def test_v043_muse_config_and_status_fields(monkeypatch: pytest.MonkeyPatc
         ),
     )
     status_json = json.loads(await omnisift_status())
-    assert status_json["version"] == "0.4.4"
+    assert status_json["version"] == "0.5.0rc1"
     assert status_json["tools_count"] == 16
     assert status_json["mode"] == "local-bridge"
     assert status_json["tiktok"]["opencli_bridge_connected"] is True

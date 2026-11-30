@@ -3,7 +3,7 @@ name: omnisift
 description: Zero-login-first multi-platform social & web intelligence engine (X, TikTok, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Mastodon, Watchlist, Crawler, OSINT, FTS5 Archive). Use when an agent needs to read social posts, videos, comments, timelines, profiles, feeds, web articles, crawl sites, research topics, or check usernames without logging in.
 ---
 
-# omnisift — Social & Web Intel Skill (`v0.4.4`)
+# omnisift — Social & Web Intel Skill (`v0.5.0rc1`)
 
 Use `omnisift` whenever you need public posts, short videos, comments, timelines, repos, papers, profiles, feeds, search hits, site crawls, structured extraction, or username recon without requiring account login.
 
@@ -27,7 +27,9 @@ omnisift profile x <handle> --limit 15 --max-pages 2 --format markdown
 omnisift profile tiktok <handle> --limit 15 --format json
 
 # TikTok comments (reads /api/comment/list/ via Chrome Bridge guest/session, OMNISIFT_TIKTOK_SERVICE_URL, or optional TikTokApi)
-omnisift comments "<tiktok_video_url>" --limit 20 --cursor 20 --format json
+omnisift comments "<tiktok_video_url>" --limit 100 --include-replies --max-pages 10 --format json
+# Resume the exact opaque next_cursor; do not invent numeric positions.
+omnisift comments "<tiktok_video_url>" --cursor "<returned_next_cursor>" --include-replies --format json
 
 # Cross-platform no-login search (omit --backend to respect config; explicit --backend overrides config)
 omnisift search "<query>" --sources web,news,hn,x,tiktok,reddit,bluesky --since today --tz Asia/Ho_Chi_Minh --max-pages 2 --format json
@@ -63,3 +65,13 @@ uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift search "<query>"
 - `UNSUPPORTED`: Capability or backend (e.g., comments unconfigured, `/photo/` without album extractor, profile `--cursor` on TikTok) is unavailable.
 - `AUTH_WALL` / `SESSION_EXPIRED`: Facebook, private X/TikTok account, or OpenCLI session blocked guest access, or optional session cookie expired. Do **not** retry blindly; pivot to `omnisift search` or `omnisift watchlist run`.
 - `RATE_LIMITED` / `UPSTREAM_UNAVAILABLE`: Circuit-breaker temporarily cools down the failing provider; check `omnisift health` or query offline archive via `omnisift archive-search "<query>"`.
+
+## Stateful Chrome Bridge recovery (0.5.0rc1)
+
+Install the optional `captcha` extra for the CDP response collector and solver executor. The existing Chrome Bridge browser must expose a loopback CDP endpoint (default `http://127.0.0.1:9227`). Search and comments keep the same tab and buffer across calls using opaque `os1_` continuation tokens; tokens are bound to target and reply scope, expire, and reject numeric cursors. Set `OMNISIFT_TIKTOK_BROWSER_STATEFUL=false` only to explicitly use the legacy adapter.
+
+`include_replies=true` / `--include-replies` opts into root + reply collection. `max_pages` bounds each call; drain `next_cursor` until null. Inspect `progress`, `incomplete` and `stop_reason`; a partial page is not a complete conversation. DOM-only data is not used to fabricate continuation.
+
+CAPTCHA solving starts disabled. Run `omnisift captcha-setup --provider sadcaptcha` once to save a key without echo; the command enables automatic recovery. SadCaptcha currently supports puzzle/rotate in the new executor; 2Captcha fallback supports puzzle via coordinates. Shape/icon challenges remain unsupported in this implementation. Configured providers can charge for attempts. Attempts, deadlines and conservative cost reservations are bounded. Provider answers are not proof of TikTok acceptance.
+
+A CAPTCHA failure returns `CAPTCHA_REQUIRED` plus a resumable checkpoint; it does not mean zero comments. `omnisift captcha-jobs` lists paused jobs; `omnisift captcha-jobs --watch` runs bounded deferred retries in the foreground and saves recovered results under the private browser-state directory. This worker must remain running; installation does not start an OS background service. Login/2FA/private access stays a distinct error. Never expose provider keys, cookies, signed URLs or browser storage in reports.
