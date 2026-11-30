@@ -582,7 +582,7 @@ def doctor() -> None:
     )
 
     report = {
-        "omnisift_version": "0.6.0",
+        "omnisift_version": "0.6.1",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",

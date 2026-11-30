@@ -681,7 +681,7 @@ async def omnisift_status() -> str:
     bridge_ready = bool(bridge.get("bridge_connected") is True)
     return json.dumps(
         {
-            "version": "0.6.0",
+            "version": "0.6.1",
             "tools_count": 16,
             "supported_platforms_count": len(Platform) - 2,
             "searchable_sources_count": 27,

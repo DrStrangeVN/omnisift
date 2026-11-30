@@ -814,7 +814,7 @@ async def test_router_profile_search_and_mcp_v060_contracts(
 
     # Check status tool reports v0.6.0
     status = json.loads(await omnisift_status())
-    assert status["version"] == "0.6.0"
+    assert status["version"] == "0.6.1"
 
     # Check OmniClient.profile routes new v0.6.0 platforms cleanly
     monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))

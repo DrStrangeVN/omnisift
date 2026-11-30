@@ -724,3 +724,47 @@ async def test_n2_empty_and_nonvideo_search_pages_preserve_cursor_and_advance(
     )
     r_bad = await collect(ctx, "search", "AI tools", limit=5, max_pages=1)
     assert r_bad.error_code == ErrorCode.PARSE_ERROR
+
+
+async def test_reply_advertised_vs_collected_discrepancy_telemetry(context, monkeypatch):
+    monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "disconnect", AsyncMock())
+
+    roots_mismatch = body([1], replies=True)
+    roots_mismatch["comments"][0]["reply_comment"] = []
+    roots_mismatch["comments"][0]["reply_comment_total"] = 5
+    roots_mismatch["has_more"] = 0
+
+    replies_partial = {
+        "comments": [
+            {"cid": "11", "text": "r1", "user": {"unique_id": "u11"}},
+            {"cid": "12", "text": "r2", "user": {"unique_id": "u12"}},
+            {"cid": "13", "text": "r3", "user": {"unique_id": "u13"}},
+        ],
+        "has_more": 0,
+        "cursor": 3,
+    }
+    monkeypatch.setattr(
+        BrowserFlow, "next_body", AsyncMock(side_effect=[roots_mismatch, replies_partial])
+    )
+    res = await collect(context, "comments", URL, include_replies=True, limit=50, max_pages=3)
+    assert not res.incomplete and res.next_cursor is None
+    assert res.progress["replies_collected"] == 3
+    assert res.progress["replies_advertised"] == 5
+    assert res.progress["reply_count_discrepancies"] == [
+        {"parent_comment_id": "1", "advertised": 5, "collected": 3}
+    ]
+
+    # When collected == advertised, reply_count_discrepancies must be omitted.
+    roots_exact = body([1], replies=True)
+    roots_exact["comments"][0]["reply_comment"] = []
+    roots_exact["comments"][0]["reply_comment_total"] = 3
+    roots_exact["has_more"] = 0
+    monkeypatch.setattr(
+        BrowserFlow, "next_body", AsyncMock(side_effect=[roots_exact, replies_partial])
+    )
+    res_exact = await collect(context, "comments", URL, include_replies=True, limit=50, max_pages=3)
+    assert not res_exact.incomplete
+    assert res_exact.progress["replies_collected"] == 3
+    assert res_exact.progress["replies_advertised"] == 3
+    assert "reply_count_discrepancies" not in res_exact.progress

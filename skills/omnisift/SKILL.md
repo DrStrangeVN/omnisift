@@ -3,7 +3,7 @@ name: omnisift
 description: Zero-login-first multi-platform social & web intelligence engine (X, TikTok, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Mastodon, Watchlist, Crawler, OSINT, FTS5 Archive). Use when an agent needs to read social posts, videos, comments, timelines, profiles, feeds, web articles, crawl sites, research topics, or check usernames without logging in.
 ---
 
-# omnisift — Social & Web Intel Skill (`v0.6.0`)
+# omnisift — Social & Web Intel Skill (`v0.6.1`)
 
 Use `omnisift` whenever you need public posts, short videos, comments, timelines, repos, papers, profiles, feeds, search hits, site crawls, structured extraction, or username recon without requiring account login.
 

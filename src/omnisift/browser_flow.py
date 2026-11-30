@@ -26,14 +26,15 @@ class FlowError(Exception):
         self.code, self.reason = code, reason
 
 
-def push(state: dict, item: IntelItem, *, reply: bool = False) -> None:
+def push(state: dict, item: IntelItem, *, reply: bool = False) -> bool:
     if not item.id:
         raise FlowError(ErrorCode.PARSE_ERROR, "record_id_missing")
     if item.id in state["seen"]:
-        return
+        return False
     state["seen"].append(item.id)
     state["buffer"].append(item.model_dump(mode="json"))
     state["replies" if reply else "roots"] += 1
+    return True
 
 
 def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> None:
@@ -55,7 +56,9 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
         item = normalize_tiktok_comment(
             record, video_id, strategy="browser_network", video_url=video_url
         )
-        push(state, item, reply=parent is not None)
+        added = push(state, item, reply=parent is not None)
+        if parent is not None and added:
+            parent["collected"] = int(parent.get("collected", 0)) + 1
         if parent is None and state["include_replies"]:
             state.setdefault("root_matches", {})[item.id] = {
                 "text": item.text,
@@ -77,6 +80,7 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
                     "done": False,
                     "opened": False,
                     "expected": expected_replies,
+                    "collected": 0,
                 }
                 state["threads"].append(thread)
             for preview in previews:
@@ -85,8 +89,14 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
                 reply = normalize_tiktok_comment(
                     record, video_id, strategy="browser_network", video_url=video_url
                 )
-                push(state, reply, reply=True)
-            thread["done"] = thread["expected"] is not None and len(previews) >= thread["expected"]
+                if push(state, reply, reply=True):
+                    thread["collected"] = int(thread.get("collected", 0)) + 1
+            if (
+                not thread["done"]
+                and thread["expected"] is not None
+                and int(thread.get("collected", 0)) >= thread["expected"]
+            ):
+                thread["done"] = True
     more = bool(body.get("has_more"))
     next_cur = body.get("cursor")
     if more and (
@@ -334,8 +344,11 @@ class BrowserFlow:
           const wanted=DATA;
           const plain=text=>String(text||'').normalize('NFKC').replace(/\s+/gu,' ').trim();
           const display=text=>plain(plain(text)
-            .replace(/\[(?:red heart|smile|happy|angry|cry|embarrassed|surprised|wronged|shout|flushed|yummy|complacent|drool|scream|weep|speechless|funnyface|laughwithtears|wicked|facewithrollingeyes|sulk|thinking|lovely|greedy|wow|joyful|hehe|slap|tears|stun|cute|blink|disdain|astonish|rage|cool|excited|proud|smileface|evil|angel|laugh|pride|nap|loveface|awkward|shock)\]/giu,'')
+            .replace(/\[(?:red heart|smile|happy|angry|cry|embarrassed|surprised|wronged|shout|flushed|yummy|complacent|drool|scream|weep|speechless|funnyface|laughwithtears|wicked|facewithrollingeyes|sulk|thinking|lovely|greedy|wow|joyful|hehe|slap|tears|stun|cute|blink|disdain|astonish|rage|cool|excited|proud|smileface|evil|angel|laugh|pride|nap|loveface|awkward|shock|thumbs up|folded hands|tears of joy|face with tears of joy|rolling on the floor laughing|clapping hands|loudly crying face|smiling face with heart-eyes)\]/giu,'')
             .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0E\uFE0F\u200D]/gu,''));
+          const hrefPath=a=>{for(const args of [[a.href],[a.getAttribute('href')||'',location.href]]){try{return new URL(...args).pathname.replace(/\/$/,'').toLowerCase();}catch{}}return '';};
+          const wantedHandle=String(wanted.handle||'').toLowerCase();
+          const hideRe=/^\s*(?:hide|ẩn|ocultar|masquer|ausblenden|nascondi|esconder|скрыть|非表示|숨기기|隐藏|隱藏|ซ่อน|sembunyikan)(?=$|\s|\p{P})/iu;
           const rows=[...document.querySelectorAll('[data-e2e="comment-level-1"]')];
           const entries=[];
           for(const row of rows){
@@ -344,20 +357,20 @@ class BrowserFlow:
               const roots=p.querySelectorAll('[data-e2e="comment-level-1"]');
               if(roots.length>1)break;
               const buttons=[...p.querySelectorAll('[data-key-interaction="comment_view_replies"]')]
-                .filter(b=>!/^\s*(?:hide|ẩn)\b/iu.test(b.innerText));
+                .filter(b=>!hideRe.test(b.innerText||b.textContent||''));
               const button=buttons.length===1?buttons[0]:null;
-              if(button && wanted.handle && [...p.querySelectorAll('a[href]')].some(a=>new URL(a.href).pathname.replace(/\/$/,'')==='/@'+wanted.handle)){
+              if(button && wantedHandle && [...p.querySelectorAll('a[href]')].some(a=>hrefPath(a)==='/@'+wantedHandle)){
                 entries.push({button,text:row.innerText});break;
               }
             }
           }
           let candidates=entries.filter(e=>plain(e.text)===plain(wanted.text));
           let sameRoot=r=>plain(r.text)===plain(wanted.text);
-          if(!candidates.length && display(wanted.text)){
+          if(!candidates.length && plain(wanted.text)){
             candidates=entries.filter(e=>display(e.text)===display(wanted.text));
             sameRoot=r=>display(r.text)===display(wanted.text);
           }
-          const collisions=Object.values(wanted.roots).filter(r=>r.handle===wanted.handle && sameRoot(r));
+          const collisions=Object.values(wanted.roots).filter(r=>String(r.handle||'').toLowerCase()===wantedHandle && sameRoot(r));
           if(candidates.length>1 || (candidates.length && collisions.length>1))
             return JSON.stringify({clicked:false,reason:'reply_thread_ambiguous'});
           if(!candidates.length)return JSON.stringify({clicked:false,reason:entries.length?'reply_thread_text_mismatch':'reply_thread_not_found'});
@@ -574,6 +587,26 @@ async def collect(
                 and len(state["seen"]) > state.get("captcha_verified_at_seen", len(state["seen"])),
                 "retry_after": state["retry_after"],
             }
+            if include_replies:
+                progress_payload["replies_advertised"] = sum(
+                    int(t["expected"])
+                    for t in state["threads"]
+                    if isinstance(t.get("expected"), int) and t["expected"] > 0
+                )
+                discrepancies = [
+                    {
+                        "parent_comment_id": t["id"],
+                        "advertised": int(t["expected"]),
+                        "collected": int(t["collected"]),
+                    }
+                    for t in state["threads"]
+                    if t.get("done")
+                    and isinstance(t.get("expected"), int)
+                    and "collected" in t
+                    and int(t["collected"]) < int(t["expected"])
+                ]
+                if discrepancies:
+                    progress_payload["reply_count_discrepancies"] = discrepancies
             if diags:
                 progress_payload["upstream_diagnostics"] = [
                     str(d.get("message") or "") for d in diags if d.get("message")

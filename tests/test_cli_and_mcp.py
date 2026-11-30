@@ -19,7 +19,7 @@ def test_cli_doctor_outputs_clean_json_without_warnings() -> None:
     assert res.exit_code == 0
     # Must parse strictly from stdout with zero warning preamble
     data = json.loads(res.stdout)
-    assert data["omnisift_version"] == "0.6.0"
+    assert data["omnisift_version"] == "0.6.1"
     assert "archive_items" in data["cache_stats"]
     assert "x_backend" in data
     assert "tiktok" in data

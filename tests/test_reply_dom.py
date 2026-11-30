@@ -150,3 +150,48 @@ async def test_reply_never_clicks_hide_as_load_more(dom_page, tmp_path):
     with pytest.raises(FlowError):
         await open_on_page(dom_page, tmp_path, "Thread")
     assert await dom_page.locator('button[data-clicked="yes"]').count() == 0
+
+
+async def test_reply_matches_emoji_only_root_and_blocks_duplicate_emoji_only(dom_page, tmp_path):
+    await dom_page.set_content(row("", "other") + row(""))
+    await open_on_page(dom_page, tmp_path, "[Red heart][Red heart]")
+    assert (
+        await dom_page.locator("article").nth(1).locator("button").get_attribute("data-clicked")
+        == "yes"
+    )
+
+    # Duplicate emoji-only roots from same author must abort as ambiguous.
+    await dom_page.set_content(row(""))
+    with pytest.raises(FlowError) as error:
+        await open_on_page(
+            dom_page,
+            tmp_path,
+            "[Red heart][Red heart]",
+            roots={
+                "1": {"text": "[Red heart][Red heart]", "handle": "viewer"},
+                "2": {"text": "❤️", "handle": "viewer"},
+            },
+        )
+    assert error.value.reason == "reply_thread_ambiguous"
+    assert await dom_page.locator('button[data-clicked="yes"]').count() == 0
+
+
+async def test_reply_handles_malformed_links_and_case_insensitive_handle(dom_page, tmp_path):
+    html = (
+        '<article><a href="javascript:void(0)">bad</a>'
+        '<a href="https://www.tiktok.com/@Viewer">author</a><section>'
+        '<p data-e2e="comment-level-1">Nice tool</p>'
+        '<button data-key-interaction="comment_view_replies" '
+        "onclick=\"this.dataset.clicked='yes'\">View 2 replies</button></section></article>"
+    )
+    await dom_page.set_content(html)
+    await open_on_page(dom_page, tmp_path, "Nice tool [thumbs up]")
+    assert await dom_page.locator('button[data-clicked="yes"]').count() == 1
+
+
+@pytest.mark.parametrize("hide_label", ["Ẩn", "Ocultar", "非表示"])
+async def test_reply_excludes_localized_hide_buttons(dom_page, tmp_path, hide_label):
+    await dom_page.set_content(row("Thread").replace("View 1 reply", hide_label))
+    with pytest.raises(FlowError):
+        await open_on_page(dom_page, tmp_path, "Thread")
+    assert await dom_page.locator('button[data-clicked="yes"]').count() == 0

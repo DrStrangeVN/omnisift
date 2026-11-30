@@ -1,6 +1,6 @@
 # omnisift
 
-**Zero-login-first multi-platform social & web intelligence engine (`v0.6.0`, 25+ channels)** built as one unified repository for **Antigravity**, **Codex**, **Muse (local & online)**, **Claude Code**, **Cursor**, and standalone Python/CLI workflows.
+**Zero-login-first multi-platform social & web intelligence engine (`v0.6.1`, 25+ channels)** built as one unified repository for **Antigravity**, **Codex**, **Muse (local & online)**, **Claude Code**, **Cursor**, and standalone Python/CLI workflows.
 
 Synthesizes the strongest patterns from `FxEmbed`, `twitter-cli`, `twscrape`, `x-tweet-fetcher`, `yt-dlp`, `OpenCLI`, `TikTok-Api`, `Scrapling`, `r.jina.ai`, `Wayback Machine`, `Crawl4AI`, `Firecrawl`, `Agent-Reach`, `facebook-scraper`, `RSSHub`, `SearXNG`, and `Maigret`:
 - **Social & Creator Channels (25+ Platforms)**: X, TikTok, Threads (`threads.com` SSR JSON), Instagram (`embed/captioned` + `yt-dlp`), Substack (`/api/v1/archive` & `/api/v1/posts`), Medium (RSS + Jina + Wayback), LinkedIn (JSON-LD + guest jobs), Bilibili (`/popular` + `yt-dlp`), Bluesky, Telegram, Reddit, Facebook, YouTube, Mastodon.
