@@ -23,10 +23,17 @@ app = typer.Typer(
     name="omnisift",
     help=(
         "Zero-login-first social & web intel scraper "
-        "(X, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Crawler, OSINT)."
+        "(X, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Watchlist, Crawler, OSINT)."
     ),
     no_args_is_help=True,
 )
+
+watchlist_app = typer.Typer(
+    name="watchlist",
+    help="Manage and run timezone-filtered watchlists (X, Bluesky, Telegram, Reddit, YouTube, GitHub, RSS).",
+    no_args_is_help=True,
+)
+app.add_typer(watchlist_app, name="watchlist")
 
 
 def _emit_scrape(
@@ -99,13 +106,26 @@ def profile(
     ),
     handle: str = typer.Argument(..., help="Handle or page slug (with or without @)."),
     limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
+    cursor: str | None = typer.Option(None, "--cursor", help="Pagination cursor (FxEmbed v2)."),
+    max_pages: int = typer.Option(
+        1, "--max-pages", min=1, max=5, help="Max timeline pages to fetch."
+    ),
     fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
     out: Path | None = typer.Option(None, "--out", "-o"),
     no_cache: bool = typer.Option(False, "--no-cache"),
 ) -> None:
     """Fetch a public profile and recent posts for a platform."""
     client = OmniClient()
-    res = asyncio.run(client.profile(platform, handle, limit=limit, use_cache=not no_cache))
+    res = asyncio.run(
+        client.profile(
+            platform,
+            handle,
+            limit=limit,
+            cursor=cursor,
+            max_pages=max_pages,
+            use_cache=not no_cache,
+        )
+    )
     _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
     if not res.ok:
         raise typer.Exit(code=1)
@@ -121,6 +141,21 @@ def search(
         help="Comma-separated: web,news,hn,github,wikipedia,arxiv,mastodon,x,facebook,reddit,bluesky,telegram,youtube or 'all'.",
     ),
     limit: int = typer.Option(8, "--limit", "-n", min=1, max=30, help="Max results per source."),
+    sort: str = typer.Option(
+        "latest", "--sort", help="Sort order for X session backends: latest or top."
+    ),
+    since: str | None = typer.Option(
+        None, "--since", help="Window start: today, morning, 24h, 7d, YYYY-MM-DD, or ISO."
+    ),
+    until: str | None = typer.Option(
+        None, "--until", help="Window end: YYYY-MM-DD or ISO datetime."
+    ),
+    tz: str = typer.Option(
+        "Asia/Ho_Chi_Minh", "--tz", help="Timezone for local date/shortcut resolution."
+    ),
+    backend: str = typer.Option(
+        "auto", "--backend", help="X backend: auto, session, official, public, web, archive."
+    ),
     fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
     out: Path | None = typer.Option(None, "--out", "-o"),
     no_cache: bool = typer.Option(False, "--no-cache"),
@@ -129,7 +164,17 @@ def search(
     src_list = [s.strip() for s in sources.split(",") if s.strip()]
     client = OmniClient()
     res = asyncio.run(
-        client.search(query, sources=src_list, limit_per_source=limit, use_cache=not no_cache)
+        client.search(
+            query,
+            sources=src_list,
+            limit_per_source=limit,
+            sort=sort,
+            since=since,
+            until=until,
+            timezone=tz,
+            backend=backend,
+            use_cache=not no_cache,
+        )
     )
     _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
     if not res.ok:
@@ -167,6 +212,85 @@ def research(
         item for page in report.fetched_pages for item in page.items
     ]
     _emit_scrape(report.model_dump_json(indent=2), report.to_markdown(), all_items, fmt, out)
+
+
+@watchlist_app.command("list")
+def watchlist_list() -> None:
+    """List all saved watchlists and tracked targets."""
+    client = OmniClient()
+    lists = {
+        k: [e.model_dump(mode="json") for e in v]
+        for k, v in client.watchlists.list_watchlists().items()
+    }
+    typer.echo(json.dumps(lists, indent=2, ensure_ascii=False))
+
+
+@watchlist_app.command("add")
+def watchlist_add(
+    name: str = typer.Argument(..., help="Watchlist name (e.g. 'tech', 'ai')."),
+    platform: Platform = typer.Argument(
+        ..., help="Platform: x, bluesky, telegram, reddit, youtube, github, rss."
+    ),
+    target: str = typer.Argument(..., help="Handle, channel slug, or RSS URL."),
+    label: str | None = typer.Option(None, "--label", "-l", help="Optional display label."),
+) -> None:
+    """Add an account or feed to a watchlist."""
+    client = OmniClient()
+    entries = client.watchlists.add_entry(name, platform, target, label=label)
+    typer.echo(
+        json.dumps(
+            {"watchlist": name, "entries": [e.model_dump(mode="json") for e in entries]},
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+
+
+@watchlist_app.command("remove")
+def watchlist_remove(
+    name: str = typer.Argument(..., help="Watchlist name."),
+    target: str = typer.Argument(..., help="Target handle or URL to remove."),
+) -> None:
+    """Remove an entry from a watchlist."""
+    client = OmniClient()
+    entries = client.watchlists.remove_entry(name, target)
+    typer.echo(
+        json.dumps(
+            {"watchlist": name, "entries": [e.model_dump(mode="json") for e in entries]},
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+
+
+@watchlist_app.command("run")
+def watchlist_run(
+    name: str = typer.Argument(..., help="Watchlist name to fetch."),
+    since: str | None = typer.Option(
+        None, "--since", help="today, morning, 24h, 7d, YYYY-MM-DD, or ISO."
+    ),
+    until: str | None = typer.Option(None, "--until", help="YYYY-MM-DD or ISO datetime."),
+    tz: str = typer.Option("Asia/Ho_Chi_Minh", "--tz", help="Timezone for window filtering."),
+    limit: int = typer.Option(15, "--limit", "-n", min=1, max=50, help="Max items per source."),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Fetch all sources in a watchlist, filter by timezone window, and archive to FTS5."""
+    client = OmniClient()
+    res = asyncio.run(
+        client.run_watchlist(
+            name,
+            since=since,
+            until=until,
+            timezone=tz,
+            limit_per_source=limit,
+            use_cache=not no_cache,
+        )
+    )
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
 
 
 @app.command("map")
@@ -283,6 +407,21 @@ def archive_search(
 
 
 @app.command()
+def health(
+    reset: bool = typer.Option(
+        False, "--reset", help="Reset all provider circuit-breaker cooldowns."
+    ),
+) -> None:
+    """Inspect or reset provider circuit-breaker health states."""
+    client = OmniClient()
+    if reset:
+        cleared = client.reset_health()
+        typer.echo(json.dumps({"reset": cleared}, indent=2))
+        return
+    typer.echo(json.dumps({"providers": client.health()}, indent=2, ensure_ascii=False))
+
+
+@app.command()
 def doctor() -> None:
     """Inspect environment, cache/archive stats, configured endpoints, and MCP readiness."""
     cfg = load_config()
@@ -290,7 +429,7 @@ def doctor() -> None:
     cache_stats = client.cache.stats()
     repo_root = Path(__file__).resolve().parents[2]
     report = {
-        "omnisift_version": "0.2.1",
+        "omnisift_version": "0.3.0",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",
@@ -298,12 +437,18 @@ def doctor() -> None:
         "config_file": str(cfg.config_file),
         "cache_db": str(cfg.db_path),
         "cache_stats": cache_stats,
+        "watchlists_count": len(client.watchlists.list_watchlists()),
         "proxy_configured": bool(cfg.proxy_url),
         "searxng_url": cfg.searxng_url,
         "rsshub_url": cfg.rsshub_url,
         "nitter_mirrors": cfg.nitter_mirrors,
+        "x_backend": cfg.x_backend,
+        "x_session_provider": cfg.x_session_provider,
+        "twitter_cli_available": bool(shutil.which(cfg.twitter_cli_bin)),
+        "x_bearer_configured": bool(cfg.x_bearer_token),
         "optional_cookies_configured": {
             "x_auth_token": bool(cfg.x_auth_token),
+            "x_ct0": bool(cfg.x_ct0),
             "facebook_cookie": bool(cfg.facebook_cookie),
         },
     }

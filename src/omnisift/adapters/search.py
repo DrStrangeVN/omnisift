@@ -1,13 +1,9 @@
-"""Multi-source zero-login search engine:
-- SearXNG JSON (if configured)
-- Multi-backend ddgs (auto / bing / brave / yahoo) with strict timeout
-- Google News RSS, HackerNews Algolia API, GitHub API, Wikipedia, arXiv, Mastodon
-- Social fan-out: X, Facebook, Reddit, Bluesky, Telegram, YouTube
-"""
+"""Multi-source zero-login search engine preserving per-provider errors and time-window filters."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 from ddgs import DDGS
 
@@ -18,8 +14,13 @@ from omnisift.models import (
     IntelItem,
     MetricsInfo,
     Platform,
+    ProviderError,
     ScrapeResult,
 )
+from omnisift.timefilter import filter_items_by_window, resolve_time_window
+
+if TYPE_CHECKING:
+    from omnisift.cache import CacheStore
 
 
 def _ddg_sync(query: str, max_results: int) -> list[dict]:
@@ -136,7 +137,7 @@ async def github_search(
         resp = await ctx.http.get(
             "https://api.github.com/search/repositories",
             params={"q": query, "sort": "stars", "per_page": limit},
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "omnisift/0.2"},
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "omnisift/0.3"},
             impersonate=None,
             retries=1,
         )
@@ -211,13 +212,34 @@ async def searxng_search(
         return []
 
 
+def _errors_from_result(source: str, res: ScrapeResult) -> list[ProviderError]:
+    if res.provider_errors:
+        return list(res.provider_errors)
+    if not res.ok and res.error_code != ErrorCode.NO_RESULTS:
+        return [
+            ProviderError(
+                provider=source,
+                code=res.error_code,
+                message=res.error_message or f"{source} failed",
+            )
+        ]
+    return []
+
+
 async def multi_search(
     ctx: AdapterContext,
     query: str,
     sources: list[str] | None = None,
     limit_per_source: int = 8,
+    *,
+    sort: str = "latest",
+    since: str | None = None,
+    until: str | None = None,
+    timezone: str = "Asia/Ho_Chi_Minh",
+    backend: str = "auto",
+    cache: CacheStore | None = None,
 ) -> ScrapeResult:
-    """Fan out search concurrently across chosen sources without requiring login."""
+    """Fan out search concurrently across chosen sources, preserving provider errors and time filters."""
     from omnisift.adapters.bluesky import search_bluesky
     from omnisift.adapters.facebook import search_facebook
     from omnisift.adapters.knowledge import search_arxiv, search_mastodon, search_wikipedia
@@ -243,55 +265,103 @@ async def multi_search(
             "youtube",
         ]
 
-    async def _run_source(src: str) -> list[IntelItem]:
+    async def _run_source(src: str) -> tuple[list[IntelItem], list[ProviderError], bool]:
+        """Return (items, provider_errors, executed_cleanly)."""
         if src == "x":
-            return (await search_x(ctx, query, limit=limit_per_source)).items
-        if src == "facebook":
-            return (await search_facebook(ctx, query, limit=limit_per_source)).items
-        if src == "reddit":
-            return (await search_reddit(ctx, query, limit=limit_per_source)).items
-        if src == "bluesky":
-            return (await search_bluesky(ctx, query, limit=limit_per_source)).items
-        if src == "news":
-            return await google_news_search(ctx, query, limit=limit_per_source)
-        if src == "hn":
-            return await hackernews_search(ctx, query, limit=limit_per_source)
-        if src == "github":
-            return await github_search(ctx, query, limit=limit_per_source)
-        if src == "wikipedia":
-            return await search_wikipedia(ctx, query, limit=limit_per_source)
-        if src == "arxiv":
-            return await search_arxiv(ctx, query, limit=limit_per_source)
-        if src == "mastodon":
-            return await search_mastodon(ctx, query, limit=limit_per_source)
-        if src == "telegram":
-            return await ddg_search(
-                f"site:t.me {query}",
+            res = await search_x(
+                ctx,
+                query,
                 limit=limit_per_source,
-                platform=Platform.TELEGRAM,
-                strategy="ddg_site_telegram",
+                sort=sort,
+                since=since,
+                until=until,
+                timezone=timezone,
+                backend=backend,
+                cache=cache,
+            )
+            return (
+                res.items,
+                _errors_from_result("x", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "facebook":
+            res = await search_facebook(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("facebook", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "reddit":
+            res = await search_reddit(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("reddit", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "bluesky":
+            res = await search_bluesky(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("bluesky", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "news":
+            return await google_news_search(ctx, query, limit=limit_per_source), [], True
+        if src == "hn":
+            return await hackernews_search(ctx, query, limit=limit_per_source), [], True
+        if src == "github":
+            return await github_search(ctx, query, limit=limit_per_source), [], True
+        if src == "wikipedia":
+            return await search_wikipedia(ctx, query, limit=limit_per_source), [], True
+        if src == "arxiv":
+            return await search_arxiv(ctx, query, limit=limit_per_source), [], True
+        if src == "mastodon":
+            return await search_mastodon(ctx, query, limit=limit_per_source), [], True
+        if src == "telegram":
+            return (
+                await ddg_search(
+                    f"site:t.me {query}",
+                    limit=limit_per_source,
+                    platform=Platform.TELEGRAM,
+                    strategy="ddg_site_telegram",
+                ),
+                [],
+                True,
             )
         if src == "youtube":
-            return await ddg_search(
-                f"site:youtube.com {query}",
-                limit=limit_per_source,
-                platform=Platform.YOUTUBE,
-                strategy="ddg_site_youtube",
+            return (
+                await ddg_search(
+                    f"site:youtube.com {query}",
+                    limit=limit_per_source,
+                    platform=Platform.YOUTUBE,
+                    strategy="ddg_site_youtube",
+                ),
+                [],
+                True,
             )
         sx = await searxng_search(ctx, query, limit=limit_per_source)
         if sx:
-            return sx
-        return await ddg_search(query, limit=limit_per_source, platform=Platform.WEB)
+            return sx, [], True
+        return await ddg_search(query, limit=limit_per_source, platform=Platform.WEB), [], True
 
     batches = await asyncio.gather(*(_run_source(s) for s in chosen), return_exceptions=True)
     merged: list[IntelItem] = []
     seen_urls: set[str] = set()
     used_strategies: list[str] = []
+    all_errors: list[ProviderError] = []
+    any_clean = False
 
-    for batch in batches:
-        if isinstance(batch, BaseException) or not isinstance(batch, list):
+    for src, batch in zip(chosen, batches, strict=True):
+        if isinstance(batch, BaseException):
+            all_errors.append(
+                ProviderError(provider=src, code=ErrorCode.NETWORK_ERROR, message=str(batch))
+            )
             continue
-        for item in batch:
+        items, errs, clean = batch
+        all_errors.extend(errs)
+        if clean:
+            any_clean = True
+        for item in items:
             if item.url in seen_urls:
                 continue
             seen_urls.add(item.url)
@@ -299,19 +369,39 @@ async def multi_search(
             if item.strategy_used not in used_strategies:
                 used_strategies.append(item.strategy_used)
 
-    if not merged:
+    since_dt, until_dt = resolve_time_window(since, until, timezone)
+    filtered, missing_ts = filter_items_by_window(merged, since_dt, until_dt)
+
+    if not filtered:
+        err_code = ErrorCode.NO_RESULTS if any_clean else ErrorCode.UPSTREAM_UNAVAILABLE
+        if not any_clean and any(e.code == ErrorCode.RATE_LIMITED for e in all_errors):
+            err_code = ErrorCode.RATE_LIMITED
+        elif not any_clean and any(e.code == ErrorCode.SESSION_EXPIRED for e in all_errors):
+            err_code = ErrorCode.SESSION_EXPIRED
         return ScrapeResult(
             ok=False,
             platform=Platform.SEARCH,
             query_or_url=query,
-            error_code=ErrorCode.NOT_FOUND,
-            error_message="Không tìm thấy kết quả từ các nguồn đã chọn.",
+            error_code=err_code,
+            error_message=(
+                "Các nguồn tìm kiếm thực thi xong nhưng không có kết quả khớp."
+                if err_code == ErrorCode.NO_RESULTS
+                else "Các nguồn tìm kiếm đều gặp lỗi hoặc bị giới hạn."
+            ),
+            provider_errors=all_errors,
+            degraded=bool(all_errors),
+            coverage="global",
+            skipped_unverified_time=missing_ts,
         )
 
     return ScrapeResult(
         ok=True,
         platform=Platform.SEARCH,
         query_or_url=query,
-        items=merged,
+        items=filtered,
         strategy_used=", ".join(used_strategies),
+        provider_errors=all_errors,
+        degraded=bool(all_errors),
+        coverage="global",
+        skipped_unverified_time=missing_ts,
     )

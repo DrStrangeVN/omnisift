@@ -1,8 +1,9 @@
-"""Central URL router, platform detector, crawler/research orchestrator, and cached OmniClient."""
+"""Central URL router, platform detector, crawler/research/watchlist orchestrator, and cached OmniClient."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 from urllib.parse import urlparse
 
 from omnisift.adapters.base import AdapterContext
@@ -34,6 +35,7 @@ from omnisift.models import (
     ScrapeResult,
     SiteMapResult,
 )
+from omnisift.watchlist import WatchlistStore, run_watchlist
 
 
 def detect_platform(url: str) -> Platform:
@@ -82,6 +84,7 @@ class OmniClient:
         )
         self.ctx = AdapterContext(config=self.config, http=self.http)
         self.cache = CacheStore(self.config.db_path)
+        self.watchlists = WatchlistStore(self.config.watchlist_file)
 
     def _cache_and_archive(
         self,
@@ -179,18 +182,26 @@ class OmniClient:
         handle: str,
         *,
         limit: int = 20,
+        cursor: str | None = None,
+        max_pages: int = 1,
         use_cache: bool = True,
     ) -> ScrapeResult:
         """Fetch a public profile and recent posts for a given platform + handle."""
         clean = handle.lstrip("@").strip()
-        key = CacheStore.make_key("profile", f"{platform.value}:{clean}", {"limit": limit})
+        key = CacheStore.make_key(
+            "profile",
+            f"{platform.value}:{clean}",
+            {"limit": limit, "cursor": cursor, "max_pages": max_pages},
+        )
         if use_cache and (cached := self.cache.get(key)):
             res = ScrapeResult.model_validate(cached)
             res.cached = True
             return res
 
         if platform == Platform.X:
-            res = await fetch_x_profile(self.ctx, clean, limit=limit)
+            res = await fetch_x_profile(
+                self.ctx, clean, limit=limit, cursor=cursor, max_pages=max_pages
+            )
         elif platform == Platform.BLUESKY:
             res = await fetch_bluesky_profile(self.ctx, clean, limit=limit)
         elif platform == Platform.TELEGRAM:
@@ -226,6 +237,11 @@ class OmniClient:
         *,
         sources: list[str] | None = None,
         limit_per_source: int = 8,
+        sort: str = "latest",
+        since: str | None = None,
+        until: str | None = None,
+        timezone: str = "Asia/Ho_Chi_Minh",
+        backend: str = "auto",
         use_cache: bool = True,
     ) -> ScrapeResult:
         """Search across social networks and web without login."""
@@ -233,7 +249,17 @@ class OmniClient:
             s.lower().strip() for s in (sources or ["web", "news", "hn", "x", "reddit", "bluesky"])
         )
         key = CacheStore.make_key(
-            "search", query, {"sources": norm_sources, "limit": limit_per_source}
+            "search",
+            query,
+            {
+                "sources": norm_sources,
+                "limit": limit_per_source,
+                "sort": sort,
+                "since": since,
+                "until": until,
+                "tz": timezone,
+                "backend": backend,
+            },
         )
         if use_cache and (cached := self.cache.get(key)):
             res = ScrapeResult.model_validate(cached)
@@ -245,6 +271,12 @@ class OmniClient:
             query,
             sources=norm_sources,
             limit_per_source=limit_per_source,
+            sort=sort,
+            since=since,
+            until=until,
+            timezone=timezone,
+            backend=backend,
+            cache=self.cache,
         )
         self._cache_and_archive(key, query, res, use_cache=use_cache)
         return res
@@ -267,7 +299,6 @@ class OmniClient:
             use_cache=use_cache,
         )
         hits = search_res.items
-        # Prioritize direct articles/repos/posts over opaque Google News redirect wrappers
         preferred = [h for h in hits if "news.google.com/rss/articles" not in h.url]
         fallback = [h for h in hits if "news.google.com/rss/articles" in h.url]
         ordered = (preferred + fallback)[: max(0, fetch_top)]
@@ -287,6 +318,28 @@ class OmniClient:
             sources_used=chosen,
             search_hits=hits,
             fetched_pages=fetched_pages,
+            provider_errors=search_res.provider_errors,
+        )
+
+    async def run_watchlist(
+        self,
+        name: str,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        timezone: str = "Asia/Ho_Chi_Minh",
+        limit_per_source: int = 15,
+        use_cache: bool = True,
+    ) -> ScrapeResult:
+        """Fetch and filter all sources in a named watchlist."""
+        return await run_watchlist(
+            self,
+            name,
+            since=since,
+            until=until,
+            timezone=timezone,
+            limit_per_source=limit_per_source,
+            use_cache=use_cache,
         )
 
     async def map_site(self, url: str, *, limit: int = 100) -> SiteMapResult:
@@ -352,15 +405,24 @@ class OmniClient:
         limit: int = 20,
         platform: str | None = None,
     ) -> ScrapeResult:
-        """Full-text search previously scraped items stored in SQLite FTS5 archive."""
+        """Full-text search previously scraped items stored offline in SQLite FTS5 archive."""
         items: list[IntelItem] = self.cache.search_archive(query, limit=limit, platform=platform)
         return ScrapeResult(
             ok=bool(items),
             platform=Platform.SEARCH,
             query_or_url=query,
             items=items,
-            error_code=ErrorCode.NONE if items else ErrorCode.NOT_FOUND,
+            error_code=ErrorCode.NONE if items else ErrorCode.NO_RESULTS,
             error_message=None if items else "Không có kết quả khớp trong FTS5 archive cục bộ.",
             strategy_used="sqlite_fts5_archive",
+            coverage="archive",
             cached=True,
         )
+
+    def health(self) -> list[dict[str, Any]]:
+        """Return provider circuit-breaker health records."""
+        return self.cache.get_provider_health()
+
+    def reset_health(self) -> int:
+        """Clear all provider circuit-breaker cooldowns."""
+        return self.cache.reset_provider_health()

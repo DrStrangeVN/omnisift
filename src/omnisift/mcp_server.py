@@ -1,4 +1,4 @@
-"""MCP Server for omnisift (Antigravity, Codex, Muse, Claude Code, Cursor, and remote HTTP)."""
+"""MCP Server for omnisift (15 tools; Antigravity, Codex, Muse, Claude Code, Cursor, HTTP)."""
 
 from __future__ import annotations
 
@@ -22,9 +22,10 @@ mcp = MCPServer(
     instructions=(
         "Zero-login-first social & web intelligence engine. "
         "Use omnisift_fetch for single URLs, omnisift_fetch_batch for concurrent URLs, "
-        "omnisift_search for multi-source search, omnisift_research for deep topic briefings, "
+        "omnisift_search for multi-source search, omnisift_research for deep briefings, "
+        "omnisift_watchlist_manage / omnisift_watchlist_run for timezone-filtered watchlists, "
         "omnisift_map/omnisift_crawl/omnisift_extract for sites, omnisift_osint for username recon, "
-        "and omnisift_archive_search for offline FTS5 lookup."
+        "omnisift_archive_search for offline FTS5 lookup, and omnisift_health for circuit-breaker state."
     ),
 )
 
@@ -37,8 +38,16 @@ READ_ONLY_EXTERNAL = ToolAnnotations(
 )
 
 READ_ONLY_LOCAL = ToolAnnotations(
-    title="Read-only Local Archive",
+    title="Read-only Local State",
     read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+
+LOCAL_STATE_WRITE = ToolAnnotations(
+    title="Local Watchlist/Health Update",
+    read_only_hint=False,
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
@@ -93,6 +102,10 @@ class ProfileInput(BaseModel):
         ..., description="Username, handle, or page slug (with or without @).", min_length=1
     )
     limit: int = Field(default=20, ge=1, le=100)
+    cursor: str | None = Field(
+        default=None, description="Pagination cursor returned by FxEmbed v2."
+    )
+    max_pages: int = Field(default=1, ge=1, le=5, description="Max timeline pages to pull.")
     response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
     use_cache: bool = Field(default=True)
 
@@ -125,6 +138,21 @@ class SearchInput(BaseModel):
         description="Platforms to fan out search across without login.",
     )
     limit_per_source: int = Field(default=8, ge=1, le=25)
+    sort: Literal["latest", "top"] = Field(default="latest")
+    since: str | None = Field(
+        default=None,
+        description="Optional time window start ('today', 'morning', '24h', '7d', 'YYYY-MM-DD', or ISO).",
+    )
+    until: str | None = Field(
+        default=None, description="Optional window end ('YYYY-MM-DD' or ISO)."
+    )
+    timezone: str = Field(
+        default="Asia/Ho_Chi_Minh", description="IANA timezone for local windows."
+    )
+    backend: Literal["auto", "session", "official", "public", "web", "archive"] = Field(
+        default="auto",
+        description="X search backend override.",
+    )
     response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
     use_cache: bool = Field(default=True)
 
@@ -163,6 +191,48 @@ class ResearchInput(BaseModel):
     )
     response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
     use_cache: bool = Field(default=True)
+
+
+class WatchlistManageInput(BaseModel):
+    """Input parameters for omnisift_watchlist_manage."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    action: Literal["list", "add", "remove"] = Field(...)
+    name: str | None = Field(default=None, description="Watchlist name (required for add/remove).")
+    platform: Literal["x", "bluesky", "telegram", "reddit", "youtube", "github", "rss"] | None = (
+        Field(
+            default=None,
+            description="Platform (required for add).",
+        )
+    )
+    target: str | None = Field(default=None, description="Handle, channel slug, or RSS URL.")
+    label: str | None = Field(default=None, description="Optional human-readable label.")
+
+
+class WatchlistRunInput(BaseModel):
+    """Input parameters for omnisift_watchlist_run."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str = Field(..., description="Watchlist name to fetch.", min_length=1)
+    since: str | None = Field(
+        default=None,
+        description="Window start ('today', 'morning', '24h', '7d', 'YYYY-MM-DD', or ISO).",
+    )
+    until: str | None = Field(default=None)
+    timezone: str = Field(default="Asia/Ho_Chi_Minh")
+    limit_per_source: int = Field(default=15, ge=1, le=50)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class HealthInput(BaseModel):
+    """Input parameters for omnisift_health."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    reset: bool = Field(default=False, description="Set True to clear active provider cooldowns.")
 
 
 class MapInput(BaseModel):
@@ -274,12 +344,14 @@ async def omnisift_fetch_batch(params: BatchFetchInput) -> str:
 
 @mcp.tool(name="omnisift_profile", annotations=READ_ONLY_EXTERNAL)
 async def omnisift_profile(params: ProfileInput) -> str:
-    """Fetch a public profile and recent posts/repos on X, Bluesky, Telegram, Reddit, Facebook, YouTube, or GitHub."""
+    """Fetch a public profile and timeline (FxEmbed v2 on X with cursor pagination) without login."""
     client = OmniClient()
     res = await client.profile(
         Platform(params.platform),
         params.handle,
         limit=params.limit,
+        cursor=params.cursor,
+        max_pages=params.max_pages,
         use_cache=params.use_cache,
     )
     return (
@@ -291,12 +363,17 @@ async def omnisift_profile(params: ProfileInput) -> str:
 
 @mcp.tool(name="omnisift_search", annotations=READ_ONLY_EXTERNAL)
 async def omnisift_search(params: SearchInput) -> str:
-    """Search across social networks (X, Facebook, Reddit, Bluesky, Telegram, Mastodon), news, HN, GitHub, Wikipedia, arXiv, and web."""
+    """Search across social networks, news, HN, GitHub, Wikipedia, arXiv, and web with optional time windows."""
     client = OmniClient()
     res = await client.search(
         params.query,
         sources=list(params.sources),
         limit_per_source=params.limit_per_source,
+        sort=params.sort,
+        since=params.since,
+        until=params.until,
+        timezone=params.timezone,
+        backend=params.backend,
         use_cache=params.use_cache,
     )
     return (
@@ -321,6 +398,66 @@ async def omnisift_research(params: ResearchInput) -> str:
         report.model_dump_json(indent=2)
         if params.response_format == OutputFormat.JSON
         else report.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_watchlist_manage", annotations=LOCAL_STATE_WRITE)
+async def omnisift_watchlist_manage(params: WatchlistManageInput) -> str:
+    """List, add, or remove tracked social/feed accounts inside persistent watchlists."""
+    client = OmniClient()
+    if params.action == "list":
+        lists = {
+            k: [e.model_dump(mode="json") for e in v]
+            for k, v in client.watchlists.list_watchlists().items()
+        }
+        return json.dumps(lists, indent=2, ensure_ascii=False)
+    if not params.name or not params.target:
+        return json.dumps(
+            {"ok": False, "error": "'name' and 'target' are required for add/remove."}
+        )
+    if params.action == "add":
+        if not params.platform:
+            return json.dumps({"ok": False, "error": "'platform' is required for add."})
+        entries = client.watchlists.add_entry(
+            params.name, Platform(params.platform), params.target, label=params.label
+        )
+        return json.dumps(
+            {
+                "ok": True,
+                "watchlist": params.name,
+                "entries": [e.model_dump(mode="json") for e in entries],
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    entries = client.watchlists.remove_entry(params.name, params.target)
+    return json.dumps(
+        {
+            "ok": True,
+            "watchlist": params.name,
+            "entries": [e.model_dump(mode="json") for e in entries],
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+
+
+@mcp.tool(name="omnisift_watchlist_run", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_watchlist_run(params: WatchlistRunInput) -> str:
+    """Fetch all sources in a watchlist, filter by UTC+7/IANA time window, and archive to FTS5."""
+    client = OmniClient()
+    res = await client.run_watchlist(
+        params.name,
+        since=params.since,
+        until=params.until,
+        timezone=params.timezone,
+        limit_per_source=params.limit_per_source,
+        use_cache=params.use_cache,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
     )
 
 
@@ -402,17 +539,30 @@ async def omnisift_archive_search(params: ArchiveSearchInput) -> str:
     )
 
 
+@mcp.tool(name="omnisift_health", annotations=LOCAL_STATE_WRITE)
+async def omnisift_health(params: HealthInput) -> str:
+    """Inspect or reset provider circuit-breaker cooldowns."""
+    client = OmniClient()
+    if params.reset:
+        cleared = client.reset_health()
+        return json.dumps({"reset": cleared}, indent=2)
+    return json.dumps({"providers": client.health()}, indent=2, ensure_ascii=False)
+
+
 @mcp.tool(name="omnisift_status", annotations=READ_ONLY_LOCAL)
 async def omnisift_status() -> str:
     """Return local cache/FTS5 archive statistics and active zero-login configuration."""
     client = OmniClient()
     return json.dumps(
         {
-            "version": "0.2.1",
+            "version": "0.3.0",
             "cache": client.cache.stats(),
+            "watchlists_count": len(client.watchlists.list_watchlists()),
             "searxng_url": client.config.searxng_url,
             "rsshub_url": client.config.rsshub_url,
             "nitter_mirrors": client.config.nitter_mirrors,
+            "x_backend": client.config.x_backend,
+            "x_session_provider": client.config.x_session_provider,
             "proxy_configured": bool(client.config.proxy_url),
         },
         indent=2,

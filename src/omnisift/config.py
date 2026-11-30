@@ -29,9 +29,13 @@ class OmniConfig(BaseModel):
     searxng_url: str | None = Field(default=None)
     rsshub_url: str | None = Field(default=None)
     nitter_mirrors: list[str] = Field(default_factory=lambda: list(DEFAULT_NITTER_MIRRORS))
-    # Optional fallback cookies if Trí ever wants deep-auth fallback on rate-limited endpoints
+    # X backend & optional authenticated/official credentials (isolated strictly to x_session.py)
+    x_backend: str = Field(default="auto")  # auto | session | official | public | web | archive
+    x_session_provider: str = Field(default="twitter_cli")  # twitter_cli | twscrape
     x_auth_token: str | None = Field(default=None)
     x_ct0: str | None = Field(default=None)
+    x_bearer_token: str | None = Field(default=None)
+    twitter_cli_bin: str = Field(default="twitter")
     facebook_cookie: str | None = Field(default=None)
 
     @property
@@ -43,6 +47,11 @@ class OmniConfig(BaseModel):
     def config_file(self) -> Path:
         """Config file location."""
         return self.home_dir / "config.json"
+
+    @property
+    def watchlist_file(self) -> Path:
+        """Watchlist store location."""
+        return self.home_dir / "watchlists.json"
 
 
 def load_config() -> OmniConfig:
@@ -64,8 +73,12 @@ def load_config() -> OmniConfig:
         "OMNISIFT_PROXY": "proxy_url",
         "OMNISIFT_SEARXNG_URL": "searxng_url",
         "OMNISIFT_RSSHUB_URL": "rsshub_url",
+        "OMNISIFT_X_BACKEND": "x_backend",
+        "OMNISIFT_X_SESSION_PROVIDER": "x_session_provider",
         "OMNISIFT_X_AUTH_TOKEN": "x_auth_token",
         "OMNISIFT_X_CT0": "x_ct0",
+        "OMNISIFT_X_BEARER_TOKEN": "x_bearer_token",
+        "OMNISIFT_TWITTER_CLI_BIN": "twitter_cli_bin",
         "OMNISIFT_FB_COOKIE": "facebook_cookie",
     }
     for env_key, field_name in env_map.items():

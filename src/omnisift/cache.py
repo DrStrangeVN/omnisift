@@ -1,4 +1,4 @@
-"""SQLite TTL cache + persistent FTS5 full-text intelligence archive."""
+"""SQLite TTL cache, FTS5 full-text intelligence archive, and provider circuit-breaker."""
 
 from __future__ import annotations
 
@@ -10,13 +10,19 @@ import time
 from pathlib import Path
 from typing import Any
 
-from omnisift.models import IntelItem
+from omnisift.models import ErrorCode, IntelItem
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_\u00C0-\u024F\u1E00-\u1EFF]+")
 
+DEFAULT_COOLDOWNS: dict[ErrorCode, int] = {
+    ErrorCode.RATE_LIMITED: 180,
+    ErrorCode.UPSTREAM_UNAVAILABLE: 120,
+    ErrorCode.SESSION_EXPIRED: 600,
+}
+
 
 class CacheStore:
-    """Lightweight SQLite TTL cache and FTS5 searchable historical archive."""
+    """Lightweight SQLite TTL cache, FTS5 archive, and provider health tracker."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -67,6 +73,18 @@ class CacheStore:
                     title,
                     text,
                     author
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS provider_health (
+                    provider TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    last_error_code TEXT NOT NULL,
+                    last_error_msg TEXT NOT NULL,
+                    cooldown_until REAL NOT NULL,
+                    updated_at REAL NOT NULL
                 )
                 """
             )
@@ -265,6 +283,108 @@ class CacheStore:
             except Exception:
                 continue
         return results
+
+    # --- Circuit-breaker & provider health tracking ---
+
+    def is_provider_available(self, provider: str) -> tuple[bool, int]:
+        """Return (is_available, remaining_cooldown_seconds)."""
+        now = time.time()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT cooldown_until FROM provider_health WHERE provider = ?",
+                (provider,),
+            ).fetchone()
+            if not row:
+                return True, 0
+            cooldown_until = float(row[0])
+            if cooldown_until > now:
+                return False, max(1, int(cooldown_until - now))
+            return True, 0
+
+    def record_provider_failure(
+        self,
+        provider: str,
+        code: ErrorCode,
+        message: str,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        """Record failure and apply cooldown when rate-limited/unavailable/session-expired."""
+        now = time.time()
+        cooldown = (
+            max(0, int(retry_after_seconds))
+            if retry_after_seconds is not None
+            else DEFAULT_COOLDOWNS.get(code, 0)
+        )
+        status = "cooldown" if cooldown > 0 else "degraded"
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO provider_health (
+                    provider, status, last_error_code, last_error_msg, cooldown_until, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider) DO UPDATE SET
+                    status = excluded.status,
+                    last_error_code = excluded.last_error_code,
+                    last_error_msg = excluded.last_error_msg,
+                    cooldown_until = excluded.cooldown_until,
+                    updated_at = excluded.updated_at
+                """,
+                (provider, status, code.value, message[:300], now + cooldown, now),
+            )
+
+    def record_provider_success(self, provider: str) -> None:
+        """Mark provider healthy and clear any active cooldown."""
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO provider_health (
+                    provider, status, last_error_code, last_error_msg, cooldown_until, updated_at
+                ) VALUES (?, 'healthy', 'NONE', '', 0, ?)
+                ON CONFLICT(provider) DO UPDATE SET
+                    status = 'healthy',
+                    last_error_code = 'NONE',
+                    last_error_msg = '',
+                    cooldown_until = 0,
+                    updated_at = excluded.updated_at
+                """,
+                (provider, now),
+            )
+
+    def get_provider_health(self) -> list[dict[str, Any]]:
+        """Return all tracked provider health states."""
+        now = time.time()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT provider, status, last_error_code, last_error_msg, cooldown_until, updated_at
+                FROM provider_health
+                ORDER BY provider ASC
+                """
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for provider, status, code, msg, cooldown_until, updated_at in rows:
+            rem = max(0, int(float(cooldown_until) - now))
+            effective_status = (
+                "cooldown" if rem > 0 else ("healthy" if status == "cooldown" else status)
+            )
+            out.append(
+                {
+                    "provider": provider,
+                    "status": effective_status,
+                    "last_error_code": code,
+                    "last_error_msg": msg,
+                    "cooldown_remaining_sec": rem,
+                    "updated_at": updated_at,
+                }
+            )
+        return out
+
+    def reset_provider_health(self) -> int:
+        """Clear all recorded provider cooldowns."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM provider_health")
+            return cur.rowcount
 
     def stats(self) -> dict[str, int]:
         """Return cache and archive row counts."""

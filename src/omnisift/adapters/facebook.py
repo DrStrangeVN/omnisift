@@ -188,8 +188,24 @@ async def fetch_facebook_url(ctx: AdapterContext, url: str, limit: int = 15) -> 
 
 
 async def search_facebook(ctx: AdapterContext, query: str, limit: int = 15) -> ScrapeResult:
-    """Search public indexed Facebook posts/pages without login via Google News site:facebook.com + DDG fallback."""
+    """Search public indexed Facebook posts/pages without login via SearXNG -> Google News -> DDG."""
     from omnisift.adapters.gnews import google_news_rss_query
+    from omnisift.adapters.search import ddg_search, searxng_search
+
+    if ctx.config.searxng_url:
+        sx_items = await searxng_search(ctx, f"site:facebook.com {query}", limit=limit)
+        if sx_items:
+            for it in sx_items:
+                it.platform = Platform.FACEBOOK
+                it.strategy_used = "searxng_site_facebook"
+            return ScrapeResult(
+                ok=True,
+                platform=Platform.FACEBOOK,
+                query_or_url=query,
+                items=sx_items,
+                strategy_used="searxng_site_facebook",
+                coverage="global",
+            )
 
     gnews_items = await google_news_rss_query(
         ctx,
@@ -206,9 +222,8 @@ async def search_facebook(ctx: AdapterContext, query: str, limit: int = 15) -> S
             query_or_url=query,
             items=gnews_items,
             strategy_used="gnews_site_facebook",
+            coverage="global",
         )
-
-    from omnisift.adapters.search import ddg_search
 
     items = await ddg_search(
         f"site:facebook.com {query}",
@@ -223,11 +238,13 @@ async def search_facebook(ctx: AdapterContext, query: str, limit: int = 15) -> S
             query_or_url=query,
             items=items,
             strategy_used="ddg_site_facebook",
+            coverage="global",
         )
     return ScrapeResult(
         ok=False,
         platform=Platform.FACEBOOK,
         query_or_url=query,
-        error_code=ErrorCode.NOT_FOUND,
+        error_code=ErrorCode.NO_RESULTS,
         error_message="Không tìm thấy kết quả Facebook công khai cho từ khóa này.",
+        coverage="global",
     )

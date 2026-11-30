@@ -32,8 +32,11 @@ class ErrorCode(StrEnum):
     """Machine-readable error codes for CLI and AI agents."""
 
     NONE = "NONE"
+    NO_RESULTS = "NO_RESULTS"
     AUTH_WALL = "AUTH_WALL"
+    SESSION_EXPIRED = "SESSION_EXPIRED"
     RATE_LIMITED = "RATE_LIMITED"
+    UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE"
     BLOCKED = "BLOCKED"
     NOT_FOUND = "NOT_FOUND"
     PARSE_ERROR = "PARSE_ERROR"
@@ -48,6 +51,17 @@ class OutputFormat(StrEnum):
     MARKDOWN = "markdown"
     JSONL = "jsonl"
     CSV = "csv"
+
+
+class ProviderError(BaseModel):
+    """Per-provider failure metadata preserved during multi-source or cascade execution."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str
+    code: ErrorCode
+    message: str
+    retry_after: int | None = None
 
 
 class AuthorInfo(BaseModel):
@@ -140,21 +154,50 @@ class ScrapeResult(BaseModel):
     hint: str | None = None
     strategy_used: str | None = None
     cached: bool = False
+    degraded: bool = False
+    coverage: str = Field(default="direct", description="direct | global | watchlist | archive")
+    next_cursor: str | None = None
+    provider_errors: list[ProviderError] = Field(default_factory=list)
+    skipped_unverified_time: int = 0
     fetched_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def to_markdown(self) -> str:
         """Render the result cleanly in Markdown for LLM and human consumption."""
+        status_str = "OK" if self.ok else f"ERROR ({self.error_code.value})"
+        meta_parts = [
+            f"**Status:** {status_str}",
+            f"**Strategy:** `{self.strategy_used or 'none'}`",
+            f"**Coverage:** `{self.coverage}`",
+            f"**Cached:** `{self.cached}`",
+        ]
+        if self.degraded:
+            meta_parts.append("**Degraded:** `True`")
+        if self.next_cursor:
+            meta_parts.append(f"**Next Cursor:** `{self.next_cursor}`")
+        if self.skipped_unverified_time:
+            meta_parts.append(f"**Skipped (no timestamp):** `{self.skipped_unverified_time}`")
+
         lines: list[str] = [
             f"## [{self.platform.value.upper()}] {self.query_or_url}",
-            f"- **Status:** {'OK' if self.ok else f'ERROR ({self.error_code.value})'} | "
-            f"**Strategy:** `{self.strategy_used or 'none'}` | **Cached:** `{self.cached}`",
+            "- " + " | ".join(meta_parts),
         ]
         if not self.ok:
             if self.error_message:
                 lines.append(f"- **Detail:** {self.error_message}")
             if self.hint:
                 lines.append(f"- **Hint:** {self.hint}")
+            if self.provider_errors:
+                lines.append("- **Provider Errors:**")
+                for pe in self.provider_errors:
+                    ra = f" (retry_after={pe.retry_after}s)" if pe.retry_after else ""
+                    lines.append(f"  - `{pe.provider}` [{pe.code.value}]: {pe.message}{ra}")
             return "\n".join(lines)
+
+        if self.provider_errors:
+            lines.append("- **Partial Provider Errors:**")
+            for pe in self.provider_errors:
+                ra = f" (retry_after={pe.retry_after}s)" if pe.retry_after else ""
+                lines.append(f"  - `{pe.provider}` [{pe.code.value}]: {pe.message}{ra}")
 
         if self.profile:
             p = self.profile
@@ -345,6 +388,7 @@ class ResearchReport(BaseModel):
     sources_used: list[str] = Field(default_factory=list)
     search_hits: list[IntelItem] = Field(default_factory=list)
     fetched_pages: list[ScrapeResult] = Field(default_factory=list)
+    provider_errors: list[ProviderError] = Field(default_factory=list)
     fetched_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def to_markdown(self) -> str:
@@ -366,3 +410,13 @@ class ResearchReport(BaseModel):
                 lines.append(page.to_markdown())
                 lines.append("\n---")
         return "\n".join(lines)
+
+
+class WatchlistEntry(BaseModel):
+    """Single account or feed tracked inside a named watchlist."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    platform: Platform
+    target: str = Field(description="Handle, channel slug, subreddit, or RSS URL")
+    label: str | None = None

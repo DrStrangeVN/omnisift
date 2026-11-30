@@ -19,8 +19,9 @@ def test_cli_doctor_outputs_clean_json_without_warnings() -> None:
     assert res.exit_code == 0
     # Must parse strictly from stdout with zero warning preamble
     data = json.loads(res.stdout)
-    assert data["omnisift_version"] == "0.2.1"
+    assert data["omnisift_version"] == "0.3.0"
     assert "archive_items" in data["cache_stats"]
+    assert "x_backend" in data
 
 
 def test_cli_mcp_config_all_clients() -> None:
@@ -52,7 +53,7 @@ def test_cli_archive_search(tmp_path: Path, monkeypatch: object) -> None:
     assert parsed["items"][0]["title"] == "omnisift"
 
 
-async def test_mcp_server_registers_all_12_tools() -> None:
+async def test_mcp_server_registers_all_15_tools() -> None:
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     expected = {
@@ -61,12 +62,15 @@ async def test_mcp_server_registers_all_12_tools() -> None:
         "omnisift_profile",
         "omnisift_search",
         "omnisift_research",
+        "omnisift_watchlist_manage",
+        "omnisift_watchlist_run",
         "omnisift_map",
         "omnisift_crawl",
         "omnisift_extract",
         "omnisift_feed",
         "omnisift_osint",
         "omnisift_archive_search",
+        "omnisift_health",
         "omnisift_status",
     }
     assert expected.issubset(names)
