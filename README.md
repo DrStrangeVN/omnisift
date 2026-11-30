@@ -1,8 +1,11 @@
 # omnisift
 
-**Zero-login-first multi-platform social & web intelligence engine** built as one unified repository for **Antigravity**, **Codex**, **Muse (local & online)**, **Claude Code**, **Cursor**, and standalone Python/CLI workflows.
+**Zero-login-first multi-platform social & web intelligence engine (`v0.6.0`, 25+ channels)** built as one unified repository for **Antigravity**, **Codex**, **Muse (local & online)**, **Claude Code**, **Cursor**, and standalone Python/CLI workflows.
 
-Synthesizes the strongest patterns from `FxEmbed`, `twitter-cli`, `twscrape`, `x-tweet-fetcher`, `yt-dlp`, `OpenCLI`, `TikTok-Api`, `Scrapling`, `r.jina.ai`, `Crawl4AI`, `Firecrawl`, `Agent-Reach`, `facebook-scraper`, `RSSHub`, `SearXNG`, and `Maigret`:
+Synthesizes the strongest patterns from `FxEmbed`, `twitter-cli`, `twscrape`, `x-tweet-fetcher`, `yt-dlp`, `OpenCLI`, `TikTok-Api`, `Scrapling`, `r.jina.ai`, `Wayback Machine`, `Crawl4AI`, `Firecrawl`, `Agent-Reach`, `facebook-scraper`, `RSSHub`, `SearXNG`, and `Maigret`:
+- **Social & Creator Channels (25+ Platforms)**: X, TikTok, Threads (`threads.com` SSR JSON), Instagram (`embed/captioned` + `yt-dlp`), Substack (`/api/v1/archive` & `/api/v1/posts`), Medium (RSS + Jina + Wayback), LinkedIn (JSON-LD + guest jobs), Bilibili (`/popular` + `yt-dlp`), Bluesky, Telegram, Reddit, Facebook, YouTube, Mastodon.
+- **Tech, AI, Dev & Knowledge Channels**: Hugging Face (`/api/daily_papers`, `/api/models`, datasets, spaces), Dev.to (`/api/articles` + full markdown), Stack Overflow / Stack Exchange v2.3, Lobste.rs, Lemmy v3, Podcasts (Apple/iTunes directory + RSS links), PyPI & npm registries, GitHub, Wikipedia, arXiv.
+- **Resilient Web, `llms.txt` Mapping & 22-Platform OSINT**: `curl_cffi` + `trafilatura` -> `r.jina.ai` Markdown reader -> Internet Archive **Wayback Machine** 3rd-tier fallback; `map_site` parses `/llms.txt` & `/llms-full.txt` alongside `robots.txt` & `sitemap.xml`; `osint` checks 22 platforms concurrently.
 - **6-tier Zero-Login X Single-Post Cascade**: `FxEmbed v2` -> `FxTwitter v1` -> `VxTwitter` -> `Twitter CDN Syndication` -> `Twitter oEmbed` -> optional `twitter-cli` (supports `/status/`, `/statuses/`, `/i/web/status/`, `/i/status/`).
 - **Zero-Login X Timeline via FxEmbed v2**: `api.fxtwitter.com/2/profile/{handle}/statuses` with `cursor` pagination, exact `[:limit]` slicing, profile metadata extraction, and per-post FTS5 indexing.
 - **TikTok Intelligence (`v0.4.4`)**: Zero-login metadata-only single video, shortlinks (`vm`/`vt`/`t.tiktok.com` and `www.tiktok.com/t/...`), and public profile fetching via `yt-dlp` (`repost_count` -> `shares`, `generic_caption` marked `partial`, zero media downloads); real Chrome Browser Bridge (`@jackwener/opencli@2.0.3` + Extension `1.0.27`) capture of page-generated `/api/search/general/full/` (`browser_network`) and `/api/comment/list/` comments (guest-capable, canonical video-owner comment URLs, never calling `opencli tiktok comment`) with honest `browser_dom` (`incomplete=true`) fallback; Google News `/rss/articles/` decoder -> `yt-dlp` enrichment for zero-browser/Muse Online environments; non-colliding FTS5 comment/video archive identity `(platform, kind, id)`.
@@ -42,13 +45,14 @@ omnisift profile tiktok davidteathercodes --limit 10 --format json
 # TikTok comments (requires OMNISIFT_TIKTOK_SERVICE_URL or optional TikTokApi + storage_state/ms_token)
 omnisift comments "https://www.tiktok.com/@tiktok/video/7710348513128828191" --limit 20 --cursor 20 --format json
 
-# Multi-source search (explicit --backend overrides config > auto; --max-pages / --cursor when supported)
+# Multi-source search (25+ channels; explicit --backend overrides config > auto; --max-pages / --cursor when supported)
 omnisift search "AI tools" --sources tiktok --limit 5 --max-pages 2 --format json
 omnisift search "google ultra thủ thuật" --sources x --limit 5 --format markdown
-omnisift search "AI agents" --sources news,hn,github,wikipedia,arxiv --since 7d --format markdown
+omnisift search "AI agents" --sources news,hn,github,huggingface,devto,stackoverflow,lobsters,packages --since 7d --format markdown
+omnisift search "AI newsletters" --sources substack,medium,threads,lemmy,podcasts --limit 5 --format json
 omnisift research "Model Context Protocol" --fetch-top 3 --format markdown --out briefing.md
 
-# Site map, BFS crawl, structured extract, OSINT, FTS5 archive, provider health
+# Site map (/llms.txt + /llms-full.txt + sitemap.xml), BFS crawl, structured extract, 22-platform OSINT, FTS5 archive
 omnisift map "https://example.com" --limit 50
 omnisift crawl "https://example.com" --max-pages 10 --depth 2
 omnisift extract "https://example.com" --css "headings=h1,h2" --format json

@@ -112,6 +112,59 @@ async def fetch_via_jina_reader(
         return None
 
 
+async def fetch_via_wayback(
+    ctx: AdapterContext,
+    url: str,
+    *,
+    max_chars: int = 16000,
+    platform: Platform = Platform.WEB,
+) -> ScrapeResult | None:
+    """Fetch closest archived snapshot via Internet Archive Wayback Machine when live web fails."""
+    try:
+        avail = await ctx.http.get(
+            "https://archive.org/wayback/available",
+            params={"url": url},
+            impersonate=None,
+            retries=0,
+        )
+        if avail.status_code != 200:
+            return None
+        closest = ((avail.json().get("archived_snapshots") or {}).get("closest")) or {}
+        wb_url = str(closest.get("url") or "").strip()
+        if not closest.get("available") or not wb_url:
+            return None
+
+        snap = await ctx.http.get(wb_url, impersonate="chrome", retries=0)
+        if snap.status_code >= 400:
+            return None
+        title, body, meta = extract_web_markdown(snap.text, url)
+        if not body or len(body) < 80:
+            return None
+        return ScrapeResult(
+            ok=True,
+            platform=platform,
+            query_or_url=url,
+            items=[
+                IntelItem(
+                    platform=platform,
+                    kind="article",
+                    url=url,
+                    title=title,
+                    text=body[:max_chars],
+                    published_at=meta.get("article:published_time"),
+                    strategy_used="wayback_machine",
+                    extra={
+                        "wayback_url": wb_url,
+                        "wayback_timestamp": closest.get("timestamp"),
+                    },
+                )
+            ],
+            strategy_used="wayback_machine",
+        )
+    except Exception:
+        return None
+
+
 async def fetch_web_url(
     ctx: AdapterContext,
     url: str,
@@ -191,6 +244,10 @@ async def fetch_web_url(
     # Automatic Jina Reader fallback when direct TLS fetch fails or hits Cloudflare
     if not prefer_jina and (jina_res := await fetch_via_jina_reader(ctx, url, max_chars=max_chars)):
         return jina_res
+
+    # Third-tier archive fallback via Internet Archive Wayback Machine
+    if wb_res := await fetch_via_wayback(ctx, url, max_chars=max_chars):
+        return wb_res
 
     return ScrapeResult(
         ok=False,

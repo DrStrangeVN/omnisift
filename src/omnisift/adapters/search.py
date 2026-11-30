@@ -242,10 +242,24 @@ async def multi_search(
     cache: CacheStore | None = None,
 ) -> ScrapeResult:
     """Fan out search concurrently across chosen sources, preserving provider errors and time filters."""
+    from omnisift.adapters.bilibili import search_bilibili
     from omnisift.adapters.bluesky import search_bluesky
     from omnisift.adapters.facebook import search_facebook
+    from omnisift.adapters.instagram import search_instagram
     from omnisift.adapters.knowledge import search_arxiv, search_mastodon, search_wikipedia
+    from omnisift.adapters.linkedin import search_linkedin
+    from omnisift.adapters.newsletters import search_medium, search_substack
     from omnisift.adapters.reddit import search_reddit
+    from omnisift.adapters.tech_community import (
+        search_devto,
+        search_huggingface,
+        search_lemmy,
+        search_lobsters,
+        search_packages,
+        search_podcasts,
+        search_stackoverflow,
+    )
+    from omnisift.adapters.threads import search_threads
     from omnisift.adapters.tiktok import search_tiktok
     from omnisift.adapters.x_twitter import search_x
 
@@ -260,6 +274,15 @@ async def multi_search(
             "github",
             "wikipedia",
             "arxiv",
+            "huggingface",
+            "devto",
+            "stackoverflow",
+            "lobsters",
+            "lemmy",
+            "podcasts",
+            "packages",
+            "substack",
+            "threads",
             "x",
             "facebook",
             "reddit",
@@ -342,6 +365,97 @@ async def multi_search(
             return (
                 res.items,
                 _errors_from_result("bluesky", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "threads":
+            res = await search_threads(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("threads", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "instagram":
+            res = await search_instagram(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("instagram", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "substack":
+            res = await search_substack(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("substack", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "medium":
+            res = await search_medium(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("medium", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "linkedin":
+            res = await search_linkedin(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("linkedin", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "bilibili":
+            res = await search_bilibili(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("bilibili", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "huggingface":
+            res = await search_huggingface(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("huggingface", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "devto":
+            res = await search_devto(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("devto", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "stackoverflow":
+            res = await search_stackoverflow(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("stackoverflow", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "lobsters":
+            res = await search_lobsters(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("lobsters", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "lemmy":
+            res = await search_lemmy(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("lemmy", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "podcasts":
+            res = await search_podcasts(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("podcasts", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
+        if src == "packages":
+            res = await search_packages(ctx, query, limit=limit_per_source)
+            return (
+                res.items,
+                _errors_from_result("packages", res),
                 res.ok or res.error_code == ErrorCode.NO_RESULTS,
             )
         if src == "news":

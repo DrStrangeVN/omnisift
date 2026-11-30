@@ -3,7 +3,7 @@ name: omnisift
 description: Zero-login-first multi-platform social & web intelligence engine (X, TikTok, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Mastodon, Watchlist, Crawler, OSINT, FTS5 Archive). Use when an agent needs to read social posts, videos, comments, timelines, profiles, feeds, web articles, crawl sites, research topics, or check usernames without logging in.
 ---
 
-# omnisift — Social & Web Intel Skill (`v0.5.0rc4`)
+# omnisift — Social & Web Intel Skill (`v0.6.0`)
 
 Use `omnisift` whenever you need public posts, short videos, comments, timelines, repos, papers, profiles, feeds, search hits, site crawls, structured extraction, or username recon without requiring account login.
 
@@ -31,8 +31,8 @@ omnisift comments "<tiktok_video_url>" --limit 100 --include-replies --max-pages
 # Resume the exact opaque next_cursor; do not invent numeric positions.
 omnisift comments "<tiktok_video_url>" --cursor "<returned_next_cursor>" --include-replies --format json
 
-# Cross-platform no-login search (omit --backend to respect config; explicit --backend overrides config)
-omnisift search "<query>" --sources web,news,hn,x,tiktok,reddit,bluesky --since today --tz Asia/Ho_Chi_Minh --max-pages 2 --format json
+# Cross-platform no-login search (25+ sources; omit --backend to respect config; explicit --backend overrides config)
+omnisift search "<query>" --sources web,news,hn,x,tiktok,reddit,bluesky,threads,substack,huggingface,devto,stackoverflow,lobsters,packages --since today --tz Asia/Ho_Chi_Minh --max-pages 2 --format json
 
 # Watchlists (zero-login account tracking filtered to UTC+7 windows)
 omnisift watchlist add ai x simonw

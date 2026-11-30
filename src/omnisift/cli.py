@@ -104,7 +104,8 @@ def batch(
 @app.command()
 def profile(
     platform: Platform = typer.Argument(
-        ..., help="Platform: x, bluesky, telegram, reddit, facebook, youtube, tiktok, github."
+        ...,
+        help="Platform: x, bluesky, threads, instagram, telegram, reddit, facebook, youtube, tiktok, substack, medium, huggingface, devto, github.",
     ),
     handle: str = typer.Argument(..., help="Handle or page slug (with or without @)."),
     limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
@@ -140,7 +141,7 @@ def search(
         "web,news,hn,x,reddit,bluesky",
         "--sources",
         "-s",
-        help="Comma-separated: web,news,hn,github,wikipedia,arxiv,mastodon,x,facebook,reddit,bluesky,telegram,youtube,tiktok or 'all'.",
+        help="Comma-separated sources (web,news,hn,github,wikipedia,arxiv,mastodon,huggingface,devto,stackoverflow,lobsters,lemmy,podcasts,packages,substack,medium,threads,instagram,linkedin,bilibili,x,facebook,reddit,bluesky,telegram,youtube,tiktok) or 'all'.",
     ),
     limit: int = typer.Option(8, "--limit", "-n", min=1, max=30, help="Max results per source."),
     sort: str = typer.Option(
@@ -239,7 +240,11 @@ def watchlist_list() -> None:
 def watchlist_add(
     name: str = typer.Argument(..., help="Watchlist name (e.g. 'tech', 'ai')."),
     platform: Platform = typer.Argument(
-        ..., help="Platform: x, bluesky, telegram, reddit, youtube, tiktok, github, rss."
+        ...,
+        help=(
+            "Platform: x, bluesky, telegram, reddit, facebook, youtube, tiktok, github, "
+            "threads, instagram, substack, medium, huggingface, devto, rss."
+        ),
     ),
     target: str = typer.Argument(..., help="Handle, channel slug, or RSS URL."),
     label: str | None = typer.Option(None, "--label", "-l", help="Optional display label."),
@@ -577,7 +582,7 @@ def doctor() -> None:
     )
 
     report = {
-        "omnisift_version": "0.5.0rc4",
+        "omnisift_version": "0.6.0",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",

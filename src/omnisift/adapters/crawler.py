@@ -50,6 +50,21 @@ def parse_sitemap_locs(xml_text: str) -> tuple[list[str], list[str]]:
     return child_sitemaps, page_urls
 
 
+def parse_llms_txt_urls(text: str, base_url: str) -> list[str]:
+    """Extract normalized HTTP(S) doc links from `/llms.txt` or `/llms-full.txt` manifests."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for m in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)|(?<!\()(https?://[^\s)>\]\"']+)", text):
+        raw = (m.group(1) or m.group(2) or "").strip()
+        if not raw or raw.startswith("#"):
+            continue
+        abs_url = urljoin(base_url, raw).split("#")[0]
+        if urlparse(abs_url).scheme in ("http", "https") and abs_url not in seen:
+            seen.add(abs_url)
+            found.append(abs_url)
+    return found
+
+
 def extract_same_domain_links(html: str, page_url: str, base_netloc: str) -> list[str]:
     """Extract normalized HTTP(S) links staying on the same host."""
     soup = BeautifulSoup(html, "lxml")
@@ -121,6 +136,16 @@ async def map_site(ctx: AdapterContext, url: str, limit: int = 100) -> SiteMapRe
                 if child_resp.status_code == 200:
                     _, child_pages = parse_sitemap_locs(child_resp.text)
                     _add(child_pages, "sitemap_xml")
+        except Exception:
+            continue
+
+    for llms_path in ("/llms.txt", "/llms-full.txt"):
+        if len(discovered) >= limit:
+            break
+        try:
+            lr = await ctx.http.get(f"{origin}{llms_path}", impersonate="chrome", retries=0)
+            if lr.status_code == 200 and len(lr.text) >= 20:
+                _add(parse_llms_txt_urls(lr.text, f"{origin}{llms_path}"), "llms_txt")
         except Exception:
             continue
 

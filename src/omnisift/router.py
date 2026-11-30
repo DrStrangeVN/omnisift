@@ -3,21 +3,42 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from urllib.parse import urlparse
 
 from omnisift.adapters.base import AdapterContext
+from omnisift.adapters.bilibili import fetch_bilibili_url
 from omnisift.adapters.bluesky import fetch_bluesky_profile, fetch_bluesky_url
 from omnisift.adapters.crawler import crawl_site, map_site
 from omnisift.adapters.facebook import fetch_facebook_url
 from omnisift.adapters.github import fetch_github_url
 from omnisift.adapters.gnews import decode_google_news_url, is_google_news_article_url
+from omnisift.adapters.instagram import fetch_instagram_profile, fetch_instagram_url
 from omnisift.adapters.knowledge import fetch_wikipedia_url
+from omnisift.adapters.linkedin import fetch_linkedin_url
+from omnisift.adapters.newsletters import (
+    fetch_medium_profile,
+    fetch_medium_url,
+    fetch_substack_profile,
+    fetch_substack_url,
+)
 from omnisift.adapters.osint import check_username_osint
 from omnisift.adapters.reddit import fetch_reddit_url
 from omnisift.adapters.rss import fetch_rss_url
 from omnisift.adapters.search import multi_search
+from omnisift.adapters.tech_community import (
+    fetch_devto_profile,
+    fetch_devto_url,
+    fetch_huggingface_profile,
+    fetch_huggingface_url,
+    fetch_lemmy_url,
+    fetch_lobsters_url,
+    fetch_package_url,
+    fetch_stackoverflow_url,
+)
 from omnisift.adapters.telegram import fetch_telegram_url
+from omnisift.adapters.threads import fetch_threads_profile, fetch_threads_url
 from omnisift.adapters.tiktok import (
     fetch_tiktok_comments_by_url,
     fetch_tiktok_profile,
@@ -60,12 +81,46 @@ def detect_platform(url: str) -> Platform:
         return Platform.REDDIT
     if "bsky.app" in host:
         return Platform.BLUESKY
+    if "threads.com" in host or "threads.net" in host:
+        return Platform.THREADS
+    if "instagram.com" in host or host == "instagr.am":
+        return Platform.INSTAGRAM
     if host in ("t.me", "telegram.me") or host.endswith(".t.me"):
         return Platform.TELEGRAM
     if "youtube.com" in host or "youtu.be" in host:
         return Platform.YOUTUBE
     if is_tiktok_url(url):
         return Platform.TIKTOK
+    if host.endswith(".substack.com") or host == "substack.com" or host.endswith(".substack.org"):
+        return Platform.SUBSTACK
+    if host == "medium.com" or host.endswith(".medium.com"):
+        return Platform.MEDIUM
+    if "linkedin.com" in host:
+        return Platform.LINKEDIN
+    if "bilibili.com" in host or host == "b23.tv":
+        return Platform.BILIBILI
+    if "huggingface.co" in host or host == "hf.co":
+        return Platform.HUGGINGFACE
+    if host == "dev.to":
+        return Platform.DEVTO
+    if (
+        host == "stackoverflow.com"
+        or host.endswith(".stackexchange.com")
+        or host in ("superuser.com", "serverfault.com", "askubuntu.com")
+    ):
+        return Platform.STACKOVERFLOW
+    if host == "lobste.rs":
+        return Platform.LOBSTERS
+    if host in (
+        "lemmy.world",
+        "lemmy.ml",
+        "beehaw.org",
+        "sh.itjust.works",
+        "programming.dev",
+    ) or re_lemmy(path):
+        return Platform.LEMMY
+    if "pypi.org" in host or "npmjs.com" in host or "registry.npmjs.org" in host:
+        return Platform.PACKAGE
     if host == "github.com" or host == "www.github.com":
         return Platform.GITHUB
     if host.endswith(".wikipedia.org"):
@@ -79,6 +134,14 @@ def detect_platform(url: str) -> Platform:
     ):
         return Platform.RSS
     return Platform.WEB
+
+
+def re_lemmy(path: str) -> bool:
+    """Detect federated Lemmy paths `/c/<community>` or numeric `/post/<id>` without catching blog slugs."""
+    if path.startswith("/c/"):
+        parts = [part for part in path.split("/") if part]
+        return len(parts) >= 2
+    return bool(re.match(r"^/post/\d+(?:$|/)", path))
 
 
 class OmniClient:
@@ -145,12 +208,36 @@ class OmniClient:
             res = await fetch_reddit_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.BLUESKY:
             res = await fetch_bluesky_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.THREADS:
+            res = await fetch_threads_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.INSTAGRAM:
+            res = await fetch_instagram_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.TELEGRAM:
             res = await fetch_telegram_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.YOUTUBE:
             res = await fetch_youtube_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.TIKTOK:
             res = await fetch_tiktok_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.SUBSTACK:
+            res = await fetch_substack_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.MEDIUM:
+            res = await fetch_medium_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.LINKEDIN:
+            res = await fetch_linkedin_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.BILIBILI:
+            res = await fetch_bilibili_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.HUGGINGFACE:
+            res = await fetch_huggingface_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.DEVTO:
+            res = await fetch_devto_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.STACKOVERFLOW:
+            res = await fetch_stackoverflow_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.LOBSTERS:
+            res = await fetch_lobsters_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.LEMMY:
+            res = await fetch_lemmy_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.PACKAGE:
+            res = await fetch_package_url(self.ctx, target_url)
         elif platform == Platform.GITHUB:
             res = await fetch_github_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.WIKIPEDIA:
@@ -235,6 +322,18 @@ class OmniClient:
             )
         elif platform == Platform.GITHUB:
             res = await fetch_github_url(self.ctx, f"https://github.com/{clean}", limit=limit)
+        elif platform == Platform.THREADS:
+            res = await fetch_threads_profile(self.ctx, clean, limit=limit)
+        elif platform == Platform.INSTAGRAM:
+            res = await fetch_instagram_profile(self.ctx, clean, limit=limit)
+        elif platform == Platform.SUBSTACK:
+            res = await fetch_substack_profile(self.ctx, clean, limit=limit)
+        elif platform == Platform.MEDIUM:
+            res = await fetch_medium_profile(self.ctx, clean, limit=limit)
+        elif platform == Platform.HUGGINGFACE:
+            res = await fetch_huggingface_profile(self.ctx, clean, limit=limit)
+        elif platform == Platform.DEVTO:
+            res = await fetch_devto_profile(self.ctx, clean, limit=limit)
         else:
             res = ScrapeResult(
                 ok=False,

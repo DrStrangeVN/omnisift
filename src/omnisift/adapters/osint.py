@@ -53,6 +53,50 @@ DEFAULT_PROBES: tuple[PlatformProbe, ...] = (
         "https://syndication.twitter.com/srv/timeline-profile/screen-name/{u}",
         ("__next_data__",),
     ),
+    PlatformProbe(
+        "Threads",
+        "https://www.threads.com/@{u}",
+        ("sorry, this page", "page isn't available"),
+    ),
+    PlatformProbe(
+        "HuggingFace",
+        "https://huggingface.co/api/models?author={u}&limit=1",
+        (),
+        impersonate=None,
+    ),
+    PlatformProbe(
+        "Substack",
+        "https://{u}.substack.com/api/v1/archive?limit=1",
+        (),
+        impersonate="chrome",
+    ),
+    PlatformProbe(
+        "Lobsters",
+        "https://lobste.rs/u/{u}.json",
+        ("not found",),
+        impersonate=None,
+    ),
+    PlatformProbe(
+        "npm",
+        "https://www.npmjs.com/~{u}",
+        ("not found",),
+    ),
+    PlatformProbe(
+        "Bilibili",
+        "https://space.bilibili.com/{u}",
+        ("404",),
+    ),
+    PlatformProbe(
+        "StackOverflow",
+        "https://api.stackexchange.com/2.3/users?inname={u}&site=stackoverflow&pagesize=1",
+        (),
+        impersonate=None,
+    ),
+    PlatformProbe(
+        "Twitch",
+        "https://www.twitch.tv/{u}",
+        ("sorry. unless you've got a time machine",),
+    ),
 )
 
 
@@ -123,6 +167,58 @@ async def _probe_one(ctx: AdapterContext, probe: PlatformProbe, username: str) -
                     exists=exists,
                     status_code=code,
                     title=u_data.get("name"),
+                )
+            if probe.name == "HuggingFace":
+                rows = resp.json()
+                exists = isinstance(rows, list) and len(rows) > 0
+                return OsintHit(
+                    platform="HuggingFace",
+                    username=username,
+                    url=f"https://huggingface.co/{username}",
+                    exists=exists,
+                    status_code=code,
+                )
+            if probe.name == "Substack":
+                data = resp.json()
+                exists = (isinstance(data, list) and len(data) > 0) or (
+                    isinstance(data, dict) and bool(data.get("posts"))
+                )
+                return OsintHit(
+                    platform="Substack",
+                    username=username,
+                    url=f"https://{username}.substack.com",
+                    exists=exists,
+                    status_code=code,
+                )
+            if probe.name == "Lobsters":
+                data = resp.json()
+                exists = isinstance(data, dict) and bool(data.get("username"))
+                return OsintHit(
+                    platform="Lobsters",
+                    username=username,
+                    url=f"https://lobste.rs/u/{username}",
+                    exists=exists,
+                    status_code=code,
+                )
+            if probe.name == "StackOverflow":
+                data = resp.json()
+                items = data.get("items") if isinstance(data, dict) else []
+                exact = next(
+                    (
+                        u
+                        for u in (items or [])
+                        if isinstance(u, dict)
+                        and str(u.get("display_name") or "").lower() == username.lower()
+                    ),
+                    None,
+                )
+                return OsintHit(
+                    platform="StackOverflow",
+                    username=username,
+                    url=str((exact or {}).get("link") or target_url),
+                    exists=exact is not None,
+                    status_code=code,
+                    title=exact.get("display_name") if exact else None,
                 )
 
             has_missing_marker = any(m in body_lower for m in probe.not_found_markers)

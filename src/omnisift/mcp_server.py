@@ -93,7 +93,20 @@ class ProfileInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     platform: Literal[
-        "x", "bluesky", "telegram", "reddit", "facebook", "youtube", "tiktok", "github"
+        "x",
+        "bluesky",
+        "threads",
+        "instagram",
+        "telegram",
+        "reddit",
+        "facebook",
+        "youtube",
+        "tiktok",
+        "substack",
+        "medium",
+        "huggingface",
+        "devto",
+        "github",
     ] = Field(
         ...,
         description="Target social/developer platform.",
@@ -125,6 +138,19 @@ class SearchInput(BaseModel):
             "wikipedia",
             "arxiv",
             "mastodon",
+            "huggingface",
+            "devto",
+            "stackoverflow",
+            "lobsters",
+            "lemmy",
+            "podcasts",
+            "packages",
+            "substack",
+            "medium",
+            "threads",
+            "instagram",
+            "linkedin",
+            "bilibili",
             "x",
             "facebook",
             "reddit",
@@ -201,6 +227,19 @@ class ResearchInput(BaseModel):
             "telegram",
             "youtube",
             "tiktok",
+            "threads",
+            "instagram",
+            "substack",
+            "medium",
+            "linkedin",
+            "bilibili",
+            "huggingface",
+            "devto",
+            "stackoverflow",
+            "lobsters",
+            "lemmy",
+            "podcasts",
+            "packages",
             "all",
         ]
     ] = Field(default=["news", "hn", "github", "wikipedia", "arxiv"])
@@ -220,7 +259,23 @@ class WatchlistManageInput(BaseModel):
     action: Literal["list", "add", "remove"] = Field(...)
     name: str | None = Field(default=None, description="Watchlist name (required for add/remove).")
     platform: (
-        Literal["x", "bluesky", "telegram", "reddit", "youtube", "tiktok", "github", "rss"] | None
+        Literal[
+            "x",
+            "bluesky",
+            "threads",
+            "instagram",
+            "telegram",
+            "reddit",
+            "youtube",
+            "tiktok",
+            "substack",
+            "medium",
+            "huggingface",
+            "devto",
+            "github",
+            "rss",
+        ]
+        | None
     ) = Field(
         default=None,
         description="Platform (required for add).",
@@ -626,8 +681,10 @@ async def omnisift_status() -> str:
     bridge_ready = bool(bridge.get("bridge_connected") is True)
     return json.dumps(
         {
-            "version": "0.5.0rc4",
+            "version": "0.6.0",
             "tools_count": 16,
+            "supported_platforms_count": len(Platform) - 2,
+            "searchable_sources_count": 27,
             "mode": "local-bridge" if bridge_ready else "cloud-zero-login",
             "cache": client.cache.stats(),
             "watchlists_count": len(client.watchlists.list_watchlists()),
