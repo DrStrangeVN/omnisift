@@ -540,8 +540,8 @@ async def multi_search(
         if (
             not any_clean
             and len(chosen) == 1
-            and single_meta.get("error_code")
-            in (ErrorCode.UNSUPPORTED, ErrorCode.CAPTCHA_REQUIRED, ErrorCode.AUTH_WALL)
+            and isinstance(single_meta.get("error_code"), ErrorCode)
+            and single_meta["error_code"] not in (ErrorCode.NONE, ErrorCode.NO_RESULTS)
         ):
             err_code = ErrorCode(str(single_meta["error_code"]))
         elif not any_clean and any(e.code == ErrorCode.CAPTCHA_REQUIRED for e in all_errors):
@@ -554,14 +554,8 @@ async def multi_search(
             err_code = ErrorCode.SESSION_EXPIRED
 
         specific_msg = (
-            all_errors[0].message
-            if (
-                len(chosen) == 1
-                and all_errors
-                and all_errors[0].message
-                and err_code
-                in (ErrorCode.UNSUPPORTED, ErrorCode.CAPTCHA_REQUIRED, ErrorCode.AUTH_WALL)
-            )
+            next((e.message for e in all_errors if e.code == err_code and e.message), None)
+            if (len(chosen) == 1 and all_errors and not any_clean)
             else None
         )
         return ScrapeResult(

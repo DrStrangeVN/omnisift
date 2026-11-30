@@ -109,6 +109,80 @@ def test_schema_invalid_is_not_empty(context):
         assert e.value.code == ErrorCode.PARSE_ERROR
 
 
+async def test_unresolved_reply_does_not_starve_other_threads(context, monkeypatch):
+    monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "disconnect", AsyncMock())
+    roots = body([1, 2], replies=True)
+    for root in roots["comments"]:
+        root["reply_comment"] = []
+        root["reply_comment_total"] = 1
+    _, state = CheckpointStore(context.config).create("comments", URL, True)
+    ingest_comments(state, roots)
+    store = CheckpointStore(context.config)
+    store.save(state)
+
+    async def next_body(self, parent):
+        if parent["id"] == "1":
+            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "reply_thread_ambiguous")
+        return body([21])
+
+    monkeypatch.setattr(BrowserFlow, "next_body", next_body)
+    first = await collect(
+        context,
+        "comments",
+        URL,
+        include_replies=True,
+        limit=100,
+        max_pages=3,
+        cursor=store.token(state),
+    )
+    assert [item.id for item in first.items] == ["1", "2", "21"]
+    assert first.incomplete and first.next_cursor
+    assert first.progress["threads_pending"] == 1
+    assert first.progress["thread_errors"] == [
+        {"parent_comment_id": "1", "reason": "reply_thread_ambiguous"}
+    ]
+    replay = await collect(
+        context, "comments", URL, include_replies=True, limit=100, cursor=store.token(state)
+    )
+    assert [item.id for item in replay.items] == ["1", "2", "21"]
+    monkeypatch.setattr(BrowserFlow, "next_body", AsyncMock(return_value=body([11])))
+    final = await collect(
+        context, "comments", URL, include_replies=True, limit=100, cursor=first.next_cursor
+    )
+    assert [item.id for item in final.items] == ["11"]
+    assert not final.incomplete and final.next_cursor is None
+
+
+async def test_single_source_mcp_preserves_parse_error(tmp_path, monkeypatch):
+    from omnisift.mcp_server import SearchInput, omnisift_search
+
+    monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        "omnisift.adapters.tiktok_browser.get_opencli_bridge_info",
+        AsyncMock(return_value={"bridge_connected": True}),
+    )
+    monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "disconnect", AsyncMock())
+    monkeypatch.setattr(
+        BrowserFlow, "next_body", AsyncMock(return_value={"status_code": 0, "data": {}})
+    )
+    result = json.loads(
+        await omnisift_search(
+            SearchInput(
+                query="AI",
+                sources=["tiktok"],
+                backend="browser",
+                response_format="json",
+                use_cache=False,
+            )
+        )
+    )
+    assert result["ok"] is False
+    assert result["error_code"] == "PARSE_ERROR"
+    assert result["error_message"] == "search_schema_invalid"
+
+
 async def test_search_buffer_does_not_skip_upstream_tail(context, monkeypatch):
     monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
     monkeypatch.setattr(BrowserFlow, "command", AsyncMock())

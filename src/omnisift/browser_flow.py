@@ -57,6 +57,10 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
         )
         push(state, item, reply=parent is not None)
         if parent is None and state["include_replies"]:
+            state.setdefault("root_matches", {})[item.id] = {
+                "text": item.text,
+                "handle": item.author.handle if item.author else None,
+            }
             previews = raw.get("reply_comment") or []
             if not isinstance(previews, list):
                 raise FlowError(ErrorCode.PARSE_ERROR, "reply_preview_schema_invalid")
@@ -307,27 +311,65 @@ class BrowserFlow:
         await self.evaluate(expression)
 
     async def open_thread(self, parent: dict) -> None:
-        data = json.dumps({"text": parent["text"], "handle": parent["handle"]}, ensure_ascii=True)
+        roots = dict(self.state.get("root_matches", {}))
+        # Older checkpoints predate root matching metadata. Their saved pages
+        # still provide collision guards for roots that are no longer mounted.
+        records = list(self.state.get("buffer", []))
+        for response in self.state.get("responses", {}).values():
+            records.extend(response.get("result", {}).get("items", []))
+        for item in records:
+            if item.get("kind") == "comment" and not item.get("extra", {}).get("parent_comment_id"):
+                roots.setdefault(
+                    item.get("id"),
+                    {
+                        "text": item.get("text"),
+                        "handle": (item.get("author") or {}).get("handle"),
+                    },
+                )
+        for thread in self.state.get("threads", []):
+            roots.setdefault(thread["id"], {"text": thread["text"], "handle": thread["handle"]})
+        roots.setdefault(parent["id"], {"text": parent["text"], "handle": parent["handle"]})
+        data = json.dumps({**parent, "roots": roots}, ensure_ascii=True)
         expression = r"""(() => {
           const wanted=DATA;
-          const rows=[...document.querySelectorAll('[data-e2e="comment-level-1"]')].filter(e=>e.innerText.trim()===wanted.text);
-          const candidates=[];
+          const plain=text=>String(text||'').normalize('NFKC').replace(/\s+/gu,' ').trim();
+          const display=text=>plain(plain(text)
+            .replace(/\[(?:red heart|smile|happy|angry|cry|embarrassed|surprised|wronged|shout|flushed|yummy|complacent|drool|scream|weep|speechless|funnyface|laughwithtears|wicked|facewithrollingeyes|sulk|thinking|lovely|greedy|wow|joyful|hehe|slap|tears|stun|cute|blink|disdain|astonish|rage|cool|excited|proud|smileface|evil|angel|laugh|pride|nap|loveface|awkward|shock)\]/giu,'')
+            .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0E\uFE0F\u200D]/gu,''));
+          const rows=[...document.querySelectorAll('[data-e2e="comment-level-1"]')];
+          const entries=[];
           for(const row of rows){
             let p=row.parentElement;
             for(let n=0;p&&n<8;n++,p=p.parentElement){
               const roots=p.querySelectorAll('[data-e2e="comment-level-1"]');
               if(roots.length>1)break;
-              const button=p.querySelector('[data-key-interaction="comment_view_replies"]');
-              if(button && (!wanted.handle || [...p.querySelectorAll('a[href]')].some(a=>new URL(a.href).pathname==='/@'+wanted.handle))){candidates.push(button);break;}
+              const buttons=[...p.querySelectorAll('[data-key-interaction="comment_view_replies"]')]
+                .filter(b=>!/^\s*(?:hide|ẩn)\b/iu.test(b.innerText));
+              const button=buttons.length===1?buttons[0]:null;
+              if(button && wanted.handle && [...p.querySelectorAll('a[href]')].some(a=>new URL(a.href).pathname.replace(/\/$/,'')==='/@'+wanted.handle)){
+                entries.push({button,text:row.innerText});break;
+              }
             }
           }
-          if(candidates.length!==1)return JSON.stringify({clicked:false});
-          candidates[0].scrollIntoView({block:'center'}); candidates[0].click();
+          let candidates=entries.filter(e=>plain(e.text)===plain(wanted.text));
+          let sameRoot=r=>plain(r.text)===plain(wanted.text);
+          if(!candidates.length && display(wanted.text)){
+            candidates=entries.filter(e=>display(e.text)===display(wanted.text));
+            sameRoot=r=>display(r.text)===display(wanted.text);
+          }
+          const collisions=Object.values(wanted.roots).filter(r=>r.handle===wanted.handle && sameRoot(r));
+          if(candidates.length>1 || (candidates.length && collisions.length>1))
+            return JSON.stringify({clicked:false,reason:'reply_thread_ambiguous'});
+          if(!candidates.length)return JSON.stringify({clicked:false,reason:entries.length?'reply_thread_text_mismatch':'reply_thread_not_found'});
+          candidates[0].button.scrollIntoView({block:'center'}); candidates[0].button.click();
           return JSON.stringify({clicked:true});
         })()""".replace("DATA", data)
         result = await self.evaluate(expression)
         if not result.get("clicked"):
-            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "reply_thread_not_found")
+            raise FlowError(
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                str(result.get("reason") or "reply_thread_not_found"),
+            )
         parent["opened"] = True
 
     async def next_body(self, parent: dict | None) -> dict:
@@ -338,7 +380,10 @@ class BrowserFlow:
             await self.open_thread(parent)
             await self.command("wait", "time", "2", timeout_sec=5)
         elif expected not in (None, "0"):
-            await self.scroll(parent)
+            if parent:
+                await self.open_thread(parent)
+            else:
+                await self.scroll(parent)
             await self.command("wait", "time", "2", timeout_sec=5)
         started = time.monotonic()
         assert self.capture is not None
@@ -416,6 +461,7 @@ async def collect(
                 state["root_done"] and pending_before == 0
             )
             pages_fetched = 0
+            failed_threads: set[str] = set()
             try:
                 if needs_upstream:
                     await flow.start()
@@ -426,10 +472,28 @@ async def collect(
                             break
                         parent = None
                         if state["root_done"]:
-                            parent = next((t for t in state["threads"] if not t["done"]), None)
+                            parent = next(
+                                (
+                                    t
+                                    for t in state["threads"]
+                                    if not t["done"] and t["id"] not in failed_threads
+                                ),
+                                None,
+                            )
                             if not parent:
                                 break
-                        body = await flow.next_body(parent)
+                        try:
+                            body = await flow.next_body(parent)
+                        except FlowError as exc:
+                            if parent is None or not exc.reason.startswith("reply_thread_"):
+                                raise
+                            parent["last_error"] = exc.reason
+                            failed_threads.add(parent["id"])
+                            error = error or exc
+                            store.save(state)
+                            continue
+                        if parent:
+                            parent.pop("last_error", None)
                         pages_fetched += 1
                         if operation == "search":
                             ingest_search(state, body)
@@ -514,6 +578,13 @@ async def collect(
                 progress_payload["upstream_diagnostics"] = [
                     str(d.get("message") or "") for d in diags if d.get("message")
                 ]
+            thread_errors = [
+                {"parent_comment_id": t["id"], "reason": t["last_error"]}
+                for t in state["threads"]
+                if not t["done"] and t.get("last_error")
+            ]
+            if thread_errors:
+                progress_payload["thread_errors"] = thread_errors
             result = ScrapeResult(
                 ok=bool(items),
                 platform=Platform.TIKTOK,
