@@ -6,7 +6,7 @@ import contextlib
 import json
 import time
 from typing import Any
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from omnisift.adapters.base import AdapterContext
 from omnisift.captcha.browser import DETECT_JS, BrowserExecutor
@@ -14,6 +14,11 @@ from omnisift.captcha.capture import NetworkCapture
 from omnisift.captcha.manager import recover
 from omnisift.captcha.store import TOKEN, CheckpointStore
 from omnisift.models import ErrorCode, IntelItem, Platform, ProviderError, ScrapeResult
+
+
+def _extract_video_id(url: str) -> str:
+    """Extract canonical numeric TikTok video ID from a URL ignoring query/fragment."""
+    return urlsplit(url).path.rstrip("/").split("/")[-1]
 
 
 class FlowError(Exception):
@@ -40,7 +45,7 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
     if not isinstance(body.get("comments"), list):
         raise FlowError(ErrorCode.PARSE_ERROR, "comments_schema_invalid")
     video_url = state["target"]
-    video_id = video_url.rstrip("/").split("/")[-1]
+    video_id = _extract_video_id(video_url)
     for raw in body["comments"]:
         if not isinstance(raw, dict):
             raise FlowError(ErrorCode.PARSE_ERROR, "comment_schema_invalid")
@@ -55,6 +60,9 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
             previews = raw.get("reply_comment") or []
             if not isinstance(previews, list):
                 raise FlowError(ErrorCode.PARSE_ERROR, "reply_preview_schema_invalid")
+            expected_replies = item.metrics.replies if item.metrics else None
+            if (expected_replies or 0) == 0 and not previews:
+                continue
             thread = next((t for t in state["threads"] if t["id"] == item.id), None)
             if thread is None:
                 thread: dict[str, Any] = {
@@ -64,7 +72,7 @@ def ingest_comments(state: dict, body: dict, *, parent: dict | None = None) -> N
                     "cursor": None,
                     "done": False,
                     "opened": False,
-                    "expected": item.metrics.replies if item.metrics else None,
+                    "expected": expected_replies,
                 }
                 state["threads"].append(thread)
             for preview in previews:
@@ -163,7 +171,10 @@ class BrowserFlow:
         if self.state["operation"] == "comments":
             if url.path.rstrip("/") != urlsplit(self.state["target"]).path.rstrip("/"):
                 raise FlowError(ErrorCode.UNSUPPORTED, "checkpoint_target_changed")
-        elif url.path != "/search" or parse_qs(url.query).get("q", [""])[0] != self.state["target"]:
+        elif (
+            url.path.rstrip("/") not in ("/search", "/search/top", "/search/video")
+            or parse_qs(url.query).get("q", [""])[0] != self.state["target"]
+        ):
             raise FlowError(ErrorCode.UNSUPPORTED, "checkpoint_target_changed")
         if data.get("captcha"):
             # Recovery gets its own deadline. Collector polling time excludes recovery.
@@ -180,7 +191,7 @@ class BrowserFlow:
             await self.check()
         else:
             url = (
-                f"https://www.tiktok.com/search?q={quote(s['target'])}"
+                f"https://www.tiktok.com/search?{urlencode({'q': s['target']})}"
                 if s["operation"] == "search"
                 else s["target"]
             )
@@ -281,7 +292,7 @@ class BrowserFlow:
                     if u.path != path:
                         continue
                     video = q.get("aweme_id", q.get("item_id", [""]))[0]
-                    if video != s["target"].rstrip("/").split("/")[-1]:
+                    if video != _extract_video_id(s["target"]):
                         continue
                     if parent and q.get("comment_id", [""])[0] != parent["id"]:
                         continue
@@ -335,41 +346,68 @@ async def collect(
             flow = BrowserFlow(ctx, state, store)
             error = None
             call_started = time.monotonic()
+            pending_before = sum(not t["done"] for t in state["threads"])
+            needs_upstream = len(state["buffer"]) < limit and not (
+                state["root_done"] and pending_before == 0
+            )
+            pages_fetched = 0
             try:
-                await flow.start()
-                for _ in range(max_pages):
-                    if time.monotonic() - call_started > flow.remaining_seconds:
-                        raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "reading_deadline")
-                    if len(state["buffer"]) >= limit:
-                        break
-                    parent = None
-                    if state["root_done"]:
-                        parent = next((t for t in state["threads"] if not t["done"]), None)
-                        if not parent:
+                if needs_upstream:
+                    await flow.start()
+                    for _ in range(max_pages):
+                        if time.monotonic() - call_started > flow.remaining_seconds:
+                            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "reading_deadline")
+                        if len(state["buffer"]) >= limit:
                             break
-                    body = await flow.next_body(parent)
-                    if operation == "search":
-                        ingest_search(state, body)
-                    else:
-                        ingest_comments(state, body, parent=parent)
-                    store.save(state)
+                        parent = None
+                        if state["root_done"]:
+                            parent = next((t for t in state["threads"] if not t["done"]), None)
+                            if not parent:
+                                break
+                        body = await flow.next_body(parent)
+                        pages_fetched += 1
+                        if operation == "search":
+                            ingest_search(state, body)
+                        else:
+                            ingest_comments(state, body, parent=parent)
+                        store.save(state)
             except FlowError as exc:
                 error = exc
-            except Exception:
-                error = FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "browser_session_unavailable")
+            except Exception as exc:
+                error = FlowError(
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    f"browser_session_unavailable:{type(exc).__name__}",
+                )
             finally:
                 await flow.disconnect()
             pending = sum(not t["done"] for t in state["threads"])
             items = [IntelItem.model_validate(i) for i in state["buffer"][:limit]]
             state["buffer"] = state["buffer"][limit:]
             complete = state["root_done"] and pending == 0 and not state["buffer"]
+            hit_page_limit = (
+                needs_upstream
+                and pages_fetched >= max_pages
+                and not (state["root_done"] and pending == 0)
+                and len(items) < limit
+            )
             state["last_error"] = error.reason if error else None
             state["retry_after"] = (
                 time.time() + 900 if error and error.code == ErrorCode.CAPTCHA_REQUIRED else None
             )
             state["revision"] += 1
+            if complete:
+                state["closed"] = True
             resume = None if complete else store.token(state)
             code = error.code if error else ErrorCode.NONE if items else ErrorCode.NO_RESULTS
+            stop_reason = (
+                error.reason
+                if error
+                else "complete"
+                if complete
+                else "page_limit"
+                if hit_page_limit
+                else "limit_reached"
+            )
             result = ScrapeResult(
                 ok=bool(items),
                 platform=Platform.TIKTOK,
@@ -398,11 +436,7 @@ async def collect(
                     "roots_complete": state["root_done"],
                     "threads_pending": pending,
                     "buffered": len(state["buffer"]),
-                    "stop_reason": error.reason
-                    if error
-                    else "complete"
-                    if complete
-                    else "page_limit",
+                    "stop_reason": stop_reason,
                     "captcha_attempts": state["captcha_attempts"],
                     "captcha_paid_submissions": state.get("captcha_paid_submissions", 0),
                     "captcha_verified": state["captcha_verified"],
@@ -417,7 +451,7 @@ async def collect(
                 "result": result.model_dump(mode="json"),
             }
             store.save(state)
-            if complete:
+            if complete and state.get("started"):
                 with contextlib.suppress(FlowError):
                     await flow.command("close", timeout_sec=5)
             return result

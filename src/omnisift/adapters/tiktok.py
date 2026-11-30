@@ -662,12 +662,29 @@ async def search_tiktok(
             result = await collect(
                 ctx, "search", query, limit=limit, cursor=cursor, max_pages=max_pages
             )
-            result.items, missing = filter_items_by_window(result.items, since_dt, until_dt)
-            result.skipped_unverified_time = missing
-            result.ok = bool(result.items)
-            if not result.items and result.error_code == ErrorCode.NONE:
-                result.error_code = ErrorCode.NO_RESULTS
-            return result
+            if (
+                not result.ok
+                and result.error_code == ErrorCode.UNSUPPORTED
+                and chosen == "auto"
+                and not (cursor and cursor.startswith("os1_"))
+            ):
+                errors.extend(
+                    result.provider_errors
+                    or [
+                        ProviderError(
+                            provider="chrome_bridge_stateful",
+                            code=result.error_code,
+                            message=result.error_message or "stateful bridge unsupported",
+                        )
+                    ]
+                )
+            else:
+                result.items, missing = filter_items_by_window(result.items, since_dt, until_dt)
+                result.skipped_unverified_time = missing
+                result.ok = bool(result.items)
+                if not result.items and result.error_code == ErrorCode.NONE:
+                    result.error_code = ErrorCode.NO_RESULTS
+                return result
 
     def _can_run(prov: str) -> bool:
         if cache is None:
@@ -1067,28 +1084,36 @@ async def fetch_tiktok_comments_by_url(
             error_code=ErrorCode.UNSUPPORTED,
             error_message="Cần URL TikTok dạng /video/{id} hoặc /photo/{id} để đọc bình luận.",
         )
+    target_clean = target.split("#", 1)[0].split("?", 1)[0].strip().rstrip("/") or target
     if ctx.config.tiktok_browser_stateful and not ctx.config.tiktok_service_url:
         from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
         from omnisift.browser_flow import collect
 
         bridge = await get_opencli_bridge_info(ctx)
         if bridge.get("bridge_connected") or (cursor and cursor.startswith("os1_")):
-            return await collect(
+            stateful_res = await collect(
                 ctx,
                 "comments",
-                target,
+                target_clean,
                 limit=limit,
                 cursor=cursor,
                 include_replies=include_replies,
                 max_pages=max_pages,
             )
+            if (
+                stateful_res.ok
+                or stateful_res.error_code != ErrorCode.UNSUPPORTED
+                or include_replies
+                or (cursor and cursor.startswith("os1_"))
+            ):
+                return stateful_res
     if include_replies:
         return ScrapeResult(
             ok=False,
             platform=Platform.TIKTOK,
-            query_or_url=target,
+            query_or_url=target_clean,
             error_code=ErrorCode.UNSUPPORTED,
             incomplete=True,
             error_message="include_replies requires the stateful Chrome Bridge backend",
         )
-    return await fetch_tiktok_comments(ctx, m.group("id"), target, limit=limit, cursor=cursor)
+    return await fetch_tiktok_comments(ctx, m.group("id"), target_clean, limit=limit, cursor=cursor)

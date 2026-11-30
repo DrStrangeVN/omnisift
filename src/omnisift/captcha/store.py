@@ -47,7 +47,25 @@ class CheckpointStore:
         finally:
             os.close(fd)
 
+    def prune_expired(self) -> int:
+        """Delete closed expired checkpoints and stale flows expired by >24h."""
+        now = time.time()
+        removed = 0
+        with self.connect() as db:
+            rows = db.execute("SELECT id, state FROM flows").fetchall()
+            for row_id, raw_state in rows:
+                try:
+                    st = json.loads(raw_state)
+                except Exception:
+                    continue
+                exp = float(st.get("expires") or 0)
+                if exp < now and (st.get("closed") or (now - exp) > 86_400):
+                    db.execute("DELETE FROM flows WHERE id=?", (row_id,))
+                    removed += 1
+        return removed
+
     def create(self, operation: str, target: str, include_replies: bool) -> tuple[str, dict]:
+        self.prune_expired()
         ident = uuid.uuid4().hex
         state = {
             "id": ident,

@@ -105,7 +105,8 @@ class OmniClient:
         if not res.ok:
             return
         self.cache.index_items(res.items)
-        if use_cache:
+        # Never cache live stateful `os1_` tokens into TTL cache (re-calling without cursor should start fresh or use explicit cursor checkpoint).
+        if use_cache and not (res.next_cursor and res.next_cursor.startswith("os1_")):
             self.cache.set(
                 key,
                 res.platform.value,
