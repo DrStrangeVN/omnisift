@@ -1,0 +1,386 @@
+"""Universal CLI for omnisift — usable by humans, Antigravity, Codex, Muse, Claude Code, and scripts."""
+
+from __future__ import annotations
+
+import warnings
+
+warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
+
+import asyncio  # noqa: E402
+import json  # noqa: E402
+import shutil  # noqa: E402
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import typer  # noqa: E402
+
+from omnisift.config import load_config  # noqa: E402
+from omnisift.exporters import render_items, write_output  # noqa: E402
+from omnisift.models import IntelItem, OutputFormat, Platform  # noqa: E402
+from omnisift.router import OmniClient  # noqa: E402
+
+app = typer.Typer(
+    name="omnisift",
+    help=(
+        "Zero-login-first social & web intel scraper "
+        "(X, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Crawler, OSINT)."
+    ),
+    no_args_is_help=True,
+)
+
+
+def _emit_scrape(
+    payload_json: str,
+    payload_md: str,
+    items: list[IntelItem],
+    fmt: OutputFormat,
+    out_path: Path | None,
+) -> None:
+    if fmt in (OutputFormat.JSONL, OutputFormat.CSV):
+        rendered = render_items(items, fmt)
+    elif fmt == OutputFormat.JSON:
+        rendered = payload_json
+    else:
+        rendered = payload_md
+    write_output(rendered, out_path)
+    typer.echo(rendered)
+
+
+@app.command()
+def fetch(
+    url: str = typer.Argument(
+        ...,
+        help="Target URL (X, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, RSS, or Web).",
+    ),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100, help="Max items to return."),
+    fmt: OutputFormat = typer.Option(
+        OutputFormat.JSON, "--format", "-f", help="Output format: json, markdown, jsonl, or csv."
+    ),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Optional output file path."),
+    prefer_jina: bool = typer.Option(
+        False, "--jina", help="Prefer r.jina.ai Markdown reader first for web URLs."
+    ),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Bypass local SQLite cache."),
+) -> None:
+    """Fetch a post, repo, profile, channel, feed, or web page without login."""
+    client = OmniClient()
+    res = asyncio.run(
+        client.fetch(url, limit=limit, use_cache=not no_cache, prefer_jina=prefer_jina)
+    )
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def batch(
+    urls: list[str] = typer.Argument(..., help="Two or more URLs to fetch concurrently."),
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=100),
+    concurrency: int = typer.Option(5, "--concurrency", "-c", min=1, max=12),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Fetch multiple URLs concurrently into one normalized batch result."""
+    client = OmniClient()
+    res = asyncio.run(
+        client.fetch_batch(urls, limit=limit, concurrency=concurrency, use_cache=not no_cache)
+    )
+    all_items = [item for r in res.results for item in r.items]
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), all_items, fmt, out)
+    if res.succeeded == 0:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def profile(
+    platform: Platform = typer.Argument(
+        ..., help="Platform: x, bluesky, telegram, reddit, facebook, youtube, github."
+    ),
+    handle: str = typer.Argument(..., help="Handle or page slug (with or without @)."),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Fetch a public profile and recent posts for a platform."""
+    client = OmniClient()
+    res = asyncio.run(client.profile(platform, handle, limit=limit, use_cache=not no_cache))
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def search(
+    query: str = typer.Argument(..., help="Search keywords."),
+    sources: str = typer.Option(
+        "web,news,hn,x,reddit,bluesky",
+        "--sources",
+        "-s",
+        help="Comma-separated: web,news,hn,github,wikipedia,arxiv,mastodon,x,facebook,reddit,bluesky,telegram,youtube or 'all'.",
+    ),
+    limit: int = typer.Option(8, "--limit", "-n", min=1, max=30, help="Max results per source."),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Search across social platforms, news, tech, and open web without login."""
+    src_list = [s.strip() for s in sources.split(",") if s.strip()]
+    client = OmniClient()
+    res = asyncio.run(
+        client.search(query, sources=src_list, limit_per_source=limit, use_cache=not no_cache)
+    )
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def research(
+    topic: str = typer.Argument(..., help="Topic to research across search + deep page fetch."),
+    sources: str = typer.Option(
+        "news,hn,github,wikipedia,arxiv",
+        "--sources",
+        "-s",
+        help="Sources to search before deep-fetching top hits.",
+    ),
+    limit: int = typer.Option(5, "--limit", "-n", min=1, max=20),
+    fetch_top: int = typer.Option(3, "--fetch-top", min=0, max=10, help="Top hits to full-fetch."),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Run multi-source search + concurrent deep fetch into one consolidated research briefing."""
+    src_list = [s.strip() for s in sources.split(",") if s.strip()]
+    client = OmniClient()
+    report = asyncio.run(
+        client.research(
+            topic,
+            sources=src_list,
+            limit_per_source=limit,
+            fetch_top=fetch_top,
+            use_cache=not no_cache,
+        )
+    )
+    all_items = list(report.search_hits) + [
+        item for page in report.fetched_pages for item in page.items
+    ]
+    _emit_scrape(report.model_dump_json(indent=2), report.to_markdown(), all_items, fmt, out)
+
+
+@app.command("map")
+def map_cmd(
+    url: str = typer.Argument(..., help="Base website URL to map."),
+    limit: int = typer.Option(100, "--limit", "-n", min=1, max=500),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Discover URLs on a website via robots.txt, sitemap.xml, and seed page links."""
+    client = OmniClient()
+    res = asyncio.run(client.map_site(url, limit=limit))
+    rendered = res.model_dump_json(indent=2) if fmt == OutputFormat.JSON else res.to_markdown()
+    write_output(rendered, out)
+    typer.echo(rendered)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def crawl(
+    url: str = typer.Argument(..., help="Seed URL for same-domain BFS crawl."),
+    max_pages: int = typer.Option(10, "--max-pages", "-n", min=1, max=100),
+    depth: int = typer.Option(2, "--depth", "-d", min=0, max=5),
+    concurrency: int = typer.Option(4, "--concurrency", "-c", min=1, max=8),
+    include: str | None = typer.Option(None, "--include", help="Optional regex filter for URLs."),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Crawl a website domain politely and extract clean Markdown per page."""
+    client = OmniClient()
+    res = asyncio.run(
+        client.crawl(
+            url,
+            max_pages=max_pages,
+            max_depth=depth,
+            concurrency=concurrency,
+            include_pattern=include,
+        )
+    )
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def extract(
+    url: str = typer.Argument(..., help="Target web page URL."),
+    css: list[str] = typer.Option(
+        [], "--css", help="Custom selector pair 'name=selector' (repeatable)."
+    ),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Extract meta tags, JSON-LD, links, tables, and custom CSS selectors."""
+    selectors: dict[str, str] = {}
+    for pair in css:
+        if "=" in pair:
+            name, sel = pair.split("=", 1)
+            selectors[name.strip()] = sel.strip()
+    client = OmniClient()
+    res = asyncio.run(client.extract(url, css_selectors=selectors or None))
+    rendered = res.model_dump_json(indent=2) if fmt == OutputFormat.JSON else res.to_markdown()
+    write_output(rendered, out)
+    typer.echo(rendered)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def feed(
+    url: str = typer.Argument(..., help="RSS, Atom, or RSSHub feed URL."),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Parse an RSS/Atom/RSSHub feed cleanly."""
+    client = OmniClient()
+    res = asyncio.run(client.feed(url, limit=limit, use_cache=not no_cache))
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def osint(
+    username: str = typer.Argument(..., help="Username to check across 14+ public platforms."),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Run zero-login cross-platform username reconnaissance."""
+    client = OmniClient()
+    report = asyncio.run(client.osint(username))
+    rendered = (
+        report.model_dump_json(indent=2) if fmt == OutputFormat.JSON else report.to_markdown()
+    )
+    write_output(rendered, out)
+    typer.echo(rendered)
+
+
+@app.command("archive-search")
+def archive_search(
+    query: str = typer.Argument(..., help="Full-text query against local SQLite FTS5 archive."),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
+    platform: Platform | None = typer.Option(None, "--platform", "-p"),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Search previously scraped intel stored offline in ~/.omnisift/cache.db (FTS5)."""
+    client = OmniClient()
+    res = client.archive_search(query, limit=limit, platform=platform.value if platform else None)
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+
+
+@app.command()
+def doctor() -> None:
+    """Inspect environment, cache/archive stats, configured endpoints, and MCP readiness."""
+    cfg = load_config()
+    client = OmniClient(cfg)
+    cache_stats = client.cache.stats()
+    repo_root = Path(__file__).resolve().parents[2]
+    report = {
+        "omnisift_version": "0.2.0",
+        "python": sys.version.split()[0],
+        "repo_root": str(repo_root),
+        "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",
+        "omnisift_mcp_bin": shutil.which("omnisift-mcp") or "run via: uv run omnisift-mcp",
+        "config_file": str(cfg.config_file),
+        "cache_db": str(cfg.db_path),
+        "cache_stats": cache_stats,
+        "proxy_configured": bool(cfg.proxy_url),
+        "searxng_url": cfg.searxng_url,
+        "rsshub_url": cfg.rsshub_url,
+        "nitter_mirrors": cfg.nitter_mirrors,
+        "optional_cookies_configured": {
+            "x_auth_token": bool(cfg.x_auth_token),
+            "facebook_cookie": bool(cfg.facebook_cookie),
+        },
+    }
+    typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+@app.command("mcp-config")
+def mcp_config(
+    client_name: str = typer.Option(
+        "all",
+        "--client",
+        "-c",
+        help="Target app: antigravity, codex, muse, claude, cursor, or all.",
+    ),
+) -> None:
+    """Print copy-paste MCP & CLI config snippets for local and Muse online agents."""
+    repo_root = str(Path(__file__).resolve().parents[2])
+    local_bin = shutil.which("omnisift-mcp") or "/Users/steven/.local/bin/omnisift-mcp"
+    uvx_github = "uvx --from git+https://github.com/DrStrangeVN/omnisift"
+
+    configs = {
+        "antigravity_claude_cursor_json": {
+            "mcpServers": {
+                "omnisift": {
+                    "command": local_bin,
+                    "args": ["--transport", "stdio"],
+                }
+            }
+        },
+        "codex_toml": (
+            f'[mcp_servers.omnisift]\ncommand = "{local_bin}"\nargs = ["--transport", "stdio"]\n'
+        ),
+        "muse_online_zero_install": {
+            "mcp_stdio": {
+                "command": "uvx",
+                "args": [
+                    "--from",
+                    "git+https://github.com/DrStrangeVN/omnisift",
+                    "omnisift-mcp",
+                ],
+            },
+            "cli_examples": [
+                f'{uvx_github} omnisift search "AI agents" --sources all --format markdown',
+                f'{uvx_github} omnisift fetch "https://x.com/jack/status/20" --format json',
+                f"uv --directory {repo_root} run omnisift-mcp --transport streamable-http --host 0.0.0.0 --port 8000 --stateless",
+            ],
+        },
+    }
+    key_map = {
+        "antigravity": "antigravity_claude_cursor_json",
+        "claude": "antigravity_claude_cursor_json",
+        "cursor": "antigravity_claude_cursor_json",
+        "codex": "codex_toml",
+        "muse": "muse_online_zero_install",
+    }
+    sel = client_name.lower().strip()
+    if sel in key_map:
+        val = configs[key_map[sel]]
+        typer.echo(val if isinstance(val, str) else json.dumps(val, indent=2, ensure_ascii=False))
+    else:
+        typer.echo(json.dumps(configs, indent=2, ensure_ascii=False))
+
+
+@app.command("cache-clear")
+def cache_clear(
+    include_archive: bool = typer.Option(
+        False, "--archive", help="Also wipe persistent FTS5 archive."
+    ),
+) -> None:
+    """Clear TTL cache (and optionally FTS5 archive) in ~/.omnisift/cache.db."""
+    client = OmniClient()
+    removed = client.cache.clear()
+    payload: dict[str, int] = {"cleared_cache": removed}
+    if include_archive:
+        payload["cleared_archive"] = client.cache.clear_archive()
+    typer.echo(json.dumps(payload))
+
+
+if __name__ == "__main__":
+    app()

@@ -1,0 +1,454 @@
+"""MCP Server for omnisift (Antigravity, Codex, Muse, Claude Code, Cursor, and remote HTTP)."""
+
+from __future__ import annotations
+
+import warnings
+
+warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+from typing import Literal  # noqa: E402
+
+from mcp.server.mcpserver import MCPServer  # noqa: E402
+from mcp.types import ToolAnnotations  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field  # noqa: E402
+
+from omnisift.models import OutputFormat, Platform  # noqa: E402
+from omnisift.router import OmniClient  # noqa: E402
+
+mcp = MCPServer(
+    "omnisift_mcp",
+    instructions=(
+        "Zero-login-first social & web intelligence engine. "
+        "Use omnisift_fetch for single URLs, omnisift_fetch_batch for concurrent URLs, "
+        "omnisift_search for multi-source search, omnisift_research for deep topic briefings, "
+        "omnisift_map/omnisift_crawl/omnisift_extract for sites, omnisift_osint for username recon, "
+        "and omnisift_archive_search for offline FTS5 lookup."
+    ),
+)
+
+READ_ONLY_EXTERNAL = ToolAnnotations(
+    title="Read-only External Scrape",
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
+READ_ONLY_LOCAL = ToolAnnotations(
+    title="Read-only Local Archive",
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+
+
+class FetchInput(BaseModel):
+    """Input parameters for omnisift_fetch."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    url: str = Field(
+        ...,
+        description="Target URL (X, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, RSS, or any website).",
+        min_length=5,
+    )
+    limit: int = Field(default=20, ge=1, le=100, description="Max items to return.")
+    prefer_jina: bool = Field(
+        default=False,
+        description="Prefer r.jina.ai Markdown reader first on general web pages.",
+    )
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class BatchFetchInput(BaseModel):
+    """Input parameters for omnisift_fetch_batch."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    urls: list[str] = Field(
+        ..., description="List of URLs to fetch concurrently.", min_length=1, max_length=25
+    )
+    limit: int = Field(default=10, ge=1, le=50)
+    concurrency: int = Field(default=5, ge=1, le=12)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class ProfileInput(BaseModel):
+    """Input parameters for omnisift_profile."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    platform: Literal["x", "bluesky", "telegram", "reddit", "facebook", "youtube", "github"] = (
+        Field(
+            ...,
+            description="Target social/developer platform.",
+        )
+    )
+    handle: str = Field(
+        ..., description="Username, handle, or page slug (with or without @).", min_length=1
+    )
+    limit: int = Field(default=20, ge=1, le=100)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class SearchInput(BaseModel):
+    """Input parameters for omnisift_search."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    query: str = Field(..., description="Search query keywords.", min_length=1)
+    sources: list[
+        Literal[
+            "web",
+            "news",
+            "hn",
+            "github",
+            "wikipedia",
+            "arxiv",
+            "mastodon",
+            "x",
+            "facebook",
+            "reddit",
+            "bluesky",
+            "telegram",
+            "youtube",
+            "all",
+        ]
+    ] = Field(
+        default=["web", "news", "hn", "x", "reddit", "bluesky"],
+        description="Platforms to fan out search across without login.",
+    )
+    limit_per_source: int = Field(default=8, ge=1, le=25)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class ResearchInput(BaseModel):
+    """Input parameters for omnisift_research."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    topic: str = Field(
+        ...,
+        description="Topic or question to research across sources + deep page fetch.",
+        min_length=1,
+    )
+    sources: list[
+        Literal[
+            "web",
+            "news",
+            "hn",
+            "github",
+            "wikipedia",
+            "arxiv",
+            "mastodon",
+            "x",
+            "facebook",
+            "reddit",
+            "bluesky",
+            "telegram",
+            "youtube",
+            "all",
+        ]
+    ] = Field(default=["news", "hn", "github", "wikipedia", "arxiv"])
+    limit_per_source: int = Field(default=5, ge=1, le=15)
+    fetch_top: int = Field(
+        default=3, ge=0, le=8, description="Number of top search hits to fetch in full."
+    )
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class MapInput(BaseModel):
+    """Input parameters for omnisift_map."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    url: str = Field(..., description="Base website URL to map.", min_length=5)
+    limit: int = Field(default=100, ge=1, le=500)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+
+
+class CrawlInput(BaseModel):
+    """Input parameters for omnisift_crawl."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    url: str = Field(..., description="Seed URL for polite same-domain BFS crawl.", min_length=5)
+    max_pages: int = Field(default=10, ge=1, le=50)
+    max_depth: int = Field(default=2, ge=0, le=4)
+    concurrency: int = Field(default=4, ge=1, le=8)
+    include_pattern: str | None = Field(default=None, description="Optional regex filter for URLs.")
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+
+
+class ExtractInput(BaseModel):
+    """Input parameters for omnisift_extract."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    url: str = Field(..., description="Target web page URL.", min_length=5)
+    css_selectors: dict[str, str] | None = Field(
+        default=None,
+        description="Optional mapping of field name -> CSS selector (e.g. {'headings': 'h2'}).",
+    )
+    response_format: OutputFormat = Field(default=OutputFormat.JSON)
+
+
+class FeedInput(BaseModel):
+    """Input parameters for omnisift_feed."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    url: str = Field(..., description="RSS, Atom, or RSSHub feed URL.", min_length=5)
+    limit: int = Field(default=20, ge=1, le=100)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class OsintInput(BaseModel):
+    """Input parameters for omnisift_osint."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    username: str = Field(
+        ..., description="Target username to check across 14+ platforms.", min_length=1
+    )
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+
+
+class ArchiveSearchInput(BaseModel):
+    """Input parameters for omnisift_archive_search."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    query: str = Field(
+        ..., description="Full-text query against local SQLite FTS5 archive.", min_length=1
+    )
+    limit: int = Field(default=20, ge=1, le=100)
+    platform: str | None = Field(
+        default=None, description="Optional platform filter (e.g. 'x', 'github')."
+    )
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+
+
+@mcp.tool(name="omnisift_fetch", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_fetch(params: FetchInput) -> str:
+    """Fetch a post, GitHub repo/issue, Wikipedia article, profile, feed, or web page without login."""
+    client = OmniClient()
+    res = await client.fetch(
+        params.url,
+        limit=params.limit,
+        use_cache=params.use_cache,
+        prefer_jina=params.prefer_jina,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_fetch_batch", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_fetch_batch(params: BatchFetchInput) -> str:
+    """Fetch multiple URLs concurrently without login into one combined report."""
+    client = OmniClient()
+    res = await client.fetch_batch(
+        params.urls,
+        limit=params.limit,
+        concurrency=params.concurrency,
+        use_cache=params.use_cache,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_profile", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_profile(params: ProfileInput) -> str:
+    """Fetch a public profile and recent posts/repos on X, Bluesky, Telegram, Reddit, Facebook, YouTube, or GitHub."""
+    client = OmniClient()
+    res = await client.profile(
+        Platform(params.platform),
+        params.handle,
+        limit=params.limit,
+        use_cache=params.use_cache,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_search", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_search(params: SearchInput) -> str:
+    """Search across social networks (X, Facebook, Reddit, Bluesky, Telegram, Mastodon), news, HN, GitHub, Wikipedia, arXiv, and web."""
+    client = OmniClient()
+    res = await client.search(
+        params.query,
+        sources=list(params.sources),
+        limit_per_source=params.limit_per_source,
+        use_cache=params.use_cache,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_research", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_research(params: ResearchInput) -> str:
+    """Run multi-source search plus concurrent full-page fetching into one consolidated briefing."""
+    client = OmniClient()
+    report = await client.research(
+        params.topic,
+        sources=list(params.sources),
+        limit_per_source=params.limit_per_source,
+        fetch_top=params.fetch_top,
+        use_cache=params.use_cache,
+    )
+    return (
+        report.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else report.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_map", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_map(params: MapInput) -> str:
+    """Discover URLs across a website via robots.txt, sitemap.xml, and seed page links."""
+    client = OmniClient()
+    res = await client.map_site(params.url, limit=params.limit)
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_crawl", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_crawl(params: CrawlInput) -> str:
+    """Crawl a website domain politely via BFS and extract clean Markdown per page."""
+    client = OmniClient()
+    res = await client.crawl(
+        params.url,
+        max_pages=params.max_pages,
+        max_depth=params.max_depth,
+        concurrency=params.concurrency,
+        include_pattern=params.include_pattern,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_extract", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_extract(params: ExtractInput) -> str:
+    """Extract meta tags, JSON-LD, normalized links, HTML tables, and custom CSS selectors from a URL."""
+    client = OmniClient()
+    res = await client.extract(params.url, css_selectors=params.css_selectors)
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_feed", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_feed(params: FeedInput) -> str:
+    """Parse any RSS, Atom, or RSSHub feed URL into normalized posts."""
+    client = OmniClient()
+    res = await client.feed(params.url, limit=params.limit, use_cache=params.use_cache)
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_osint", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_osint(params: OsintInput) -> str:
+    """Check whether a username exists across 14+ public platforms without login."""
+    client = OmniClient()
+    report = await client.osint(params.username)
+    return (
+        report.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else report.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_archive_search", annotations=READ_ONLY_LOCAL)
+async def omnisift_archive_search(params: ArchiveSearchInput) -> str:
+    """Full-text search previously scraped items stored offline in local SQLite FTS5 archive."""
+    client = OmniClient()
+    res = client.archive_search(params.query, limit=params.limit, platform=params.platform)
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
+@mcp.tool(name="omnisift_status", annotations=READ_ONLY_LOCAL)
+async def omnisift_status() -> str:
+    """Return local cache/FTS5 archive statistics and active zero-login configuration."""
+    client = OmniClient()
+    return json.dumps(
+        {
+            "version": "0.2.0",
+            "cache": client.cache.stats(),
+            "searxng_url": client.config.searxng_url,
+            "rsshub_url": client.config.rsshub_url,
+            "nitter_mirrors": client.config.nitter_mirrors,
+            "proxy_configured": bool(client.config.proxy_url),
+        },
+        indent=2,
+    )
+
+
+def main() -> None:
+    """Run the omnisift MCP server over stdio, streamable-http, or sse."""
+    parser = argparse.ArgumentParser(description="omnisift MCP server")
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http", "sse"),
+        default="stdio",
+        help="MCP transport mode.",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host for HTTP/SSE transport.")
+    parser.add_argument("--port", type=int, default=8000, help="Bind port for HTTP/SSE transport.")
+    parser.add_argument(
+        "--stateless",
+        action="store_true",
+        help="Enable stateless JSON responses for streamable-http cloud deployments.",
+    )
+    args = parser.parse_args()
+    if args.transport == "streamable-http":
+        mcp.run(
+            transport="streamable-http",
+            host=args.host,
+            port=args.port,
+            stateless_http=args.stateless,
+            json_response=args.stateless,
+        )
+    elif args.transport == "sse":
+        mcp.run(transport="sse", host=args.host, port=args.port)
+    else:
+        mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

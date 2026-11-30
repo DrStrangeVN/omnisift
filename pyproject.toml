@@ -1,0 +1,62 @@
+[project]
+name = "omnisift"
+version = "0.2.0"
+description = "Zero-login-first multi-platform social & web intelligence scraper (CLI, MCP Server, Crawler, Research, OSINT, FTS5 Archive)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "DR STRANGE", email = "160754110+DrStrangeVN@users.noreply.github.com" },
+]
+keywords = ["scraping", "osint", "mcp", "social-media", "x", "facebook", "ai-agents", "crawler"]
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "curl-cffi>=0.17.0",
+    "ddgs>=9.16.1",
+    "feedparser>=6.0.14",
+    "httpx>=0.29.0",
+    "lxml>=6.2.1",
+    "mcp>=2.3.0",
+    "pydantic>=2.14.4",
+    "rich>=15.0.0",
+    "trafilatura>=2.4.0",
+    "typer>=0.29.3",
+    "youtube-transcript-api>=1.2.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/DrStrangeVN/omnisift"
+Repository = "https://github.com/DrStrangeVN/omnisift"
+Issues = "https://github.com/DrStrangeVN/omnisift/issues"
+
+[project.scripts]
+omnisift = "omnisift.cli:app"
+omnisift-mcp = "omnisift.mcp_server:main"
+
+[build-system]
+requires = ["uv_build>=0.9.17,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+    "ty>=0.0.113",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
+ignore = ["B008", "E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ty.environment]
+python-version = "3.12"
