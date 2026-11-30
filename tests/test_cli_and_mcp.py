@@ -1,4 +1,4 @@
-"""Tests for Typer CLI (pure JSON stdout + commands) and 12-tool MCPServer registration."""
+"""Tests for Typer CLI (pure JSON stdout + commands) and 16-tool MCPServer registration."""
 
 from __future__ import annotations
 
@@ -19,9 +19,13 @@ def test_cli_doctor_outputs_clean_json_without_warnings() -> None:
     assert res.exit_code == 0
     # Must parse strictly from stdout with zero warning preamble
     data = json.loads(res.stdout)
-    assert data["omnisift_version"] == "0.3.0"
+    assert data["omnisift_version"] == "0.4.3"
     assert "archive_items" in data["cache_stats"]
     assert "x_backend" in data
+    assert "tiktok" in data
+    assert "yt_dlp_installed" in data["tiktok"]
+    assert "tiktok_api_installed" in data["tiktok"]
+    assert "tiktok_service_flavor" in data["tiktok"]
 
 
 def test_cli_mcp_config_all_clients() -> None:
@@ -53,12 +57,13 @@ def test_cli_archive_search(tmp_path: Path, monkeypatch: object) -> None:
     assert parsed["items"][0]["title"] == "omnisift"
 
 
-async def test_mcp_server_registers_all_15_tools() -> None:
+async def test_mcp_server_registers_all_16_tools() -> None:
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     expected = {
         "omnisift_fetch",
         "omnisift_fetch_batch",
+        "omnisift_comments",
         "omnisift_profile",
         "omnisift_search",
         "omnisift_research",

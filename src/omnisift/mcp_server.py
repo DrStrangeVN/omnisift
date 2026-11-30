@@ -92,11 +92,11 @@ class ProfileInput(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    platform: Literal["x", "bluesky", "telegram", "reddit", "facebook", "youtube", "github"] = (
-        Field(
-            ...,
-            description="Target social/developer platform.",
-        )
+    platform: Literal[
+        "x", "bluesky", "telegram", "reddit", "facebook", "youtube", "tiktok", "github"
+    ] = Field(
+        ...,
+        description="Target social/developer platform.",
     )
     handle: str = Field(
         ..., description="Username, handle, or page slug (with or without @).", min_length=1
@@ -131,6 +131,7 @@ class SearchInput(BaseModel):
             "bluesky",
             "telegram",
             "youtube",
+            "tiktok",
             "all",
         ]
     ] = Field(
@@ -149,9 +150,26 @@ class SearchInput(BaseModel):
     timezone: str = Field(
         default="Asia/Ho_Chi_Minh", description="IANA timezone for local windows."
     )
-    backend: Literal["auto", "session", "official", "public", "web", "archive"] = Field(
-        default="auto",
-        description="X search backend override.",
+    backend: (
+        Literal[
+            "auto",
+            "session",
+            "official",
+            "public",
+            "browser",
+            "opencli",
+            "service",
+            "web",
+            "archive",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="Optional backend override for X/TikTok search (default respects config).",
+    )
+    cursor: str | None = Field(default=None, description="Optional pagination cursor.")
+    max_pages: int = Field(
+        default=1, ge=1, le=5, description="Max pagination pages (when supported)."
     )
     response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
     use_cache: bool = Field(default=True)
@@ -182,6 +200,7 @@ class ResearchInput(BaseModel):
             "bluesky",
             "telegram",
             "youtube",
+            "tiktok",
             "all",
         ]
     ] = Field(default=["news", "hn", "github", "wikipedia", "arxiv"])
@@ -200,11 +219,11 @@ class WatchlistManageInput(BaseModel):
 
     action: Literal["list", "add", "remove"] = Field(...)
     name: str | None = Field(default=None, description="Watchlist name (required for add/remove).")
-    platform: Literal["x", "bluesky", "telegram", "reddit", "youtube", "github", "rss"] | None = (
-        Field(
-            default=None,
-            description="Platform (required for add).",
-        )
+    platform: (
+        Literal["x", "bluesky", "telegram", "reddit", "youtube", "tiktok", "github", "rss"] | None
+    ) = Field(
+        default=None,
+        description="Platform (required for add).",
     )
     target: str | None = Field(default=None, description="Handle, channel slug, or RSS URL.")
     label: str | None = Field(default=None, description="Optional human-readable label.")
@@ -223,6 +242,20 @@ class WatchlistRunInput(BaseModel):
     until: str | None = Field(default=None)
     timezone: str = Field(default="Asia/Ho_Chi_Minh")
     limit_per_source: int = Field(default=15, ge=1, le=50)
+    response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
+    use_cache: bool = Field(default=True)
+
+
+class CommentsInput(BaseModel):
+    """Input parameters for omnisift_comments."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    url: str = Field(
+        ..., description="Target TikTok video/photo URL to read comments from.", min_length=5
+    )
+    limit: int = Field(default=20, ge=1, le=100)
+    cursor: str | None = Field(default=None, description="Pagination cursor.")
     response_format: OutputFormat = Field(default=OutputFormat.MARKDOWN)
     use_cache: bool = Field(default=True)
 
@@ -374,6 +407,8 @@ async def omnisift_search(params: SearchInput) -> str:
         until=params.until,
         timezone=params.timezone,
         backend=params.backend,
+        cursor=params.cursor,
+        max_pages=params.max_pages,
         use_cache=params.use_cache,
     )
     return (
@@ -539,6 +574,23 @@ async def omnisift_archive_search(params: ArchiveSearchInput) -> str:
     )
 
 
+@mcp.tool(name="omnisift_comments", annotations=READ_ONLY_EXTERNAL)
+async def omnisift_comments(params: CommentsInput) -> str:
+    """Read comments for a supported social video/post URL (e.g. TikTok) without posting."""
+    client = OmniClient()
+    res = await client.comments(
+        params.url,
+        limit=params.limit,
+        cursor=params.cursor,
+        use_cache=params.use_cache,
+    )
+    return (
+        res.model_dump_json(indent=2)
+        if params.response_format == OutputFormat.JSON
+        else res.to_markdown()
+    )
+
+
 @mcp.tool(name="omnisift_health", annotations=LOCAL_STATE_WRITE)
 async def omnisift_health(params: HealthInput) -> str:
     """Inspect or reset provider circuit-breaker cooldowns."""
@@ -551,11 +603,19 @@ async def omnisift_health(params: HealthInput) -> str:
 
 @mcp.tool(name="omnisift_status", annotations=READ_ONLY_LOCAL)
 async def omnisift_status() -> str:
-    """Return local cache/FTS5 archive statistics and active zero-login configuration."""
+    """Return local cache/FTS5 archive statistics, runtime readiness, and active zero-login configuration."""
+    import shutil
+
+    from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
+
     client = OmniClient()
+    bridge = await get_opencli_bridge_info(client.ctx)
+    bridge_ready = bool(bridge.get("bridge_connected") is True)
     return json.dumps(
         {
-            "version": "0.3.0",
+            "version": "0.4.3",
+            "tools_count": 16,
+            "mode": "local-bridge" if bridge_ready else "cloud-zero-login",
             "cache": client.cache.stats(),
             "watchlists_count": len(client.watchlists.list_watchlists()),
             "searxng_url": client.config.searxng_url,
@@ -563,6 +623,16 @@ async def omnisift_status() -> str:
             "nitter_mirrors": client.config.nitter_mirrors,
             "x_backend": client.config.x_backend,
             "x_session_provider": client.config.x_session_provider,
+            "tiktok_fetch_backend": client.config.tiktok_fetch_backend,
+            "tiktok_search_backend": client.config.tiktok_search_backend,
+            "tiktok": {
+                "yt_dlp_installed": bool(shutil.which(client.config.yt_dlp_bin)),
+                "opencli_installed": bool(bridge.get("installed")),
+                "opencli_bridge_connected": bridge_ready,
+                "opencli_daemon_version": bridge.get("daemon_version"),
+                "opencli_extension_version": bridge.get("extension_version"),
+                "tiktok_service_configured": bool(client.config.tiktok_service_url),
+            },
             "proxy_configured": bool(client.config.proxy_url),
         },
         indent=2,

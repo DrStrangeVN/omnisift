@@ -236,7 +236,9 @@ async def multi_search(
     since: str | None = None,
     until: str | None = None,
     timezone: str = "Asia/Ho_Chi_Minh",
-    backend: str = "auto",
+    backend: str | None = None,
+    cursor: str | None = None,
+    max_pages: int = 1,
     cache: CacheStore | None = None,
 ) -> ScrapeResult:
     """Fan out search concurrently across chosen sources, preserving provider errors and time filters."""
@@ -244,13 +246,14 @@ async def multi_search(
     from omnisift.adapters.facebook import search_facebook
     from omnisift.adapters.knowledge import search_arxiv, search_mastodon, search_wikipedia
     from omnisift.adapters.reddit import search_reddit
+    from omnisift.adapters.tiktok import search_tiktok
     from omnisift.adapters.x_twitter import search_x
 
-    chosen = [
+    raw_chosen = [
         s.lower().strip() for s in (sources or ["web", "news", "hn", "x", "reddit", "bluesky"])
     ]
-    if "all" in chosen:
-        chosen = [
+    if "all" in raw_chosen:
+        raw_chosen = [
             "web",
             "news",
             "hn",
@@ -263,10 +266,39 @@ async def multi_search(
             "bluesky",
             "telegram",
             "youtube",
+            "tiktok",
         ]
+    chosen = list(dict.fromkeys(raw_chosen))
+
+    source_meta: dict[str, dict[str, object]] = {}
 
     async def _run_source(src: str) -> tuple[list[IntelItem], list[ProviderError], bool]:
         """Return (items, provider_errors, executed_cleanly)."""
+        if src == "tiktok":
+            res = await search_tiktok(
+                ctx,
+                query,
+                limit=limit_per_source,
+                sort=sort,
+                since=since,
+                until=until,
+                timezone=timezone,
+                backend=backend,
+                cursor=cursor,
+                max_pages=max_pages,
+                cache=cache,
+            )
+            source_meta[src] = {
+                "coverage": res.coverage,
+                "incomplete": res.incomplete,
+                "next_cursor": res.next_cursor,
+                "error_code": res.error_code,
+            }
+            return (
+                res.items,
+                _errors_from_result("tiktok", res),
+                res.ok or res.error_code == ErrorCode.NO_RESULTS,
+            )
         if src == "x":
             res = await search_x(
                 ctx,
@@ -279,6 +311,12 @@ async def multi_search(
                 backend=backend,
                 cache=cache,
             )
+            source_meta[src] = {
+                "coverage": res.coverage,
+                "incomplete": res.incomplete,
+                "next_cursor": res.next_cursor,
+                "error_code": res.error_code,
+            }
             return (
                 res.items,
                 _errors_from_result("x", res),
@@ -372,9 +410,23 @@ async def multi_search(
     since_dt, until_dt = resolve_time_window(since, until, timezone)
     filtered, missing_ts = filter_items_by_window(merged, since_dt, until_dt)
 
+    single_meta = source_meta.get(chosen[0], {}) if len(chosen) == 1 else {}
+    cov = str(single_meta.get("coverage") or "global")
+    next_cur_raw = single_meta.get("next_cursor")
+    next_cur = str(next_cur_raw) if isinstance(next_cur_raw, str) and next_cur_raw else None
+    is_incomplete = any(bool(m.get("incomplete")) for m in source_meta.values()) or any(
+        it.kind == "reference" or it.extra.get("completeness") == "partial" for it in filtered
+    )
+
     if not filtered:
         err_code = ErrorCode.NO_RESULTS if any_clean else ErrorCode.UPSTREAM_UNAVAILABLE
-        if not any_clean and any(e.code == ErrorCode.RATE_LIMITED for e in all_errors):
+        if (
+            not any_clean
+            and len(chosen) == 1
+            and single_meta.get("error_code") == ErrorCode.UNSUPPORTED
+        ):
+            err_code = ErrorCode.UNSUPPORTED
+        elif not any_clean and any(e.code == ErrorCode.RATE_LIMITED for e in all_errors):
             err_code = ErrorCode.RATE_LIMITED
         elif not any_clean and any(e.code == ErrorCode.SESSION_EXPIRED for e in all_errors):
             err_code = ErrorCode.SESSION_EXPIRED
@@ -390,7 +442,8 @@ async def multi_search(
             ),
             provider_errors=all_errors,
             degraded=bool(all_errors),
-            coverage="global",
+            incomplete=is_incomplete,
+            coverage=cov,
             skipped_unverified_time=missing_ts,
         )
 
@@ -402,6 +455,8 @@ async def multi_search(
         strategy_used=", ".join(used_strategies),
         provider_errors=all_errors,
         degraded=bool(all_errors),
-        coverage="global",
+        incomplete=is_incomplete,
+        coverage=cov,
+        next_cursor=next_cur,
         skipped_unverified_time=missing_ts,
     )

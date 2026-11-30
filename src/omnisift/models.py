@@ -18,6 +18,7 @@ class Platform(StrEnum):
     BLUESKY = "bluesky"
     TELEGRAM = "telegram"
     YOUTUBE = "youtube"
+    TIKTOK = "tiktok"
     GITHUB = "github"
     WIKIPEDIA = "wikipedia"
     ARXIV = "arxiv"
@@ -86,6 +87,8 @@ class MetricsInfo(BaseModel):
     replies: int | None = None
     views: int | None = None
     bookmarks: int | None = None
+    comments: int | None = None
+    shares: int | None = None
 
 
 class MediaItem(BaseModel):
@@ -155,6 +158,7 @@ class ScrapeResult(BaseModel):
     strategy_used: str | None = None
     cached: bool = False
     degraded: bool = False
+    incomplete: bool = False
     coverage: str = Field(default="direct", description="direct | global | watchlist | archive")
     next_cursor: str | None = None
     provider_errors: list[ProviderError] = Field(default_factory=list)
@@ -172,6 +176,8 @@ class ScrapeResult(BaseModel):
         ]
         if self.degraded:
             meta_parts.append("**Degraded:** `True`")
+        if self.incomplete:
+            meta_parts.append("**Incomplete:** `True`")
         if self.next_cursor:
             meta_parts.append(f"**Next Cursor:** `{self.next_cursor}`")
         if self.skipped_unverified_time:
@@ -223,6 +229,15 @@ class ScrapeResult(BaseModel):
                         lines.append(f"- Author: {author_str}")
                 if item.published_at:
                     lines.append(f"- Published: {item.published_at}")
+                if isinstance(item.extra, dict) and (
+                    item.extra.get("completeness") == "partial" or item.extra.get("generic_caption")
+                ):
+                    flags = ["partial"]
+                    if item.extra.get("generic_caption"):
+                        flags.append("generic_caption")
+                    if missing := item.extra.get("missing_fields"):
+                        flags.append(f"missing={','.join(str(x) for x in missing)}")
+                    lines.append(f"- Completeness: {', '.join(flags)}")
                 if item.metrics:
                     m = item.metrics
                     parts = [
@@ -231,6 +246,8 @@ class ScrapeResult(BaseModel):
                             ("likes", m.likes),
                             ("reposts", m.reposts),
                             ("replies", m.replies),
+                            ("comments", m.comments),
+                            ("shares", m.shares),
                             ("views", m.views),
                         )
                         if v is not None

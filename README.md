@@ -2,14 +2,14 @@
 
 **Zero-login-first multi-platform social & web intelligence engine** built as one unified repository for **Antigravity**, **Codex**, **Muse (local & online)**, **Claude Code**, **Cursor**, and standalone Python/CLI workflows.
 
-Synthesizes the strongest patterns from `FxEmbed`, `twitter-cli`, `twscrape`, `x-tweet-fetcher`, `Scrapling`, `r.jina.ai`, `Crawl4AI`, `Firecrawl`, `Agent-Reach`, `facebook-scraper`, `RSSHub`, `SearXNG`, and `Maigret`:
+Synthesizes the strongest patterns from `FxEmbed`, `twitter-cli`, `twscrape`, `x-tweet-fetcher`, `yt-dlp`, `OpenCLI`, `TikTok-Api`, `Scrapling`, `r.jina.ai`, `Crawl4AI`, `Firecrawl`, `Agent-Reach`, `facebook-scraper`, `RSSHub`, `SearXNG`, and `Maigret`:
 - **6-tier Zero-Login X Single-Post Cascade**: `FxEmbed v2` -> `FxTwitter v1` -> `VxTwitter` -> `Twitter CDN Syndication` -> `Twitter oEmbed` -> optional `twitter-cli` (supports `/status/`, `/statuses/`, `/i/web/status/`, `/i/status/`).
 - **Zero-Login X Timeline via FxEmbed v2**: `api.fxtwitter.com/2/profile/{handle}/statuses` with `cursor` pagination, exact `[:limit]` slicing, profile metadata extraction, and per-post FTS5 indexing.
+- **TikTok Intelligence (`v0.4.3`)**: Zero-login metadata-only single video, shortlinks (`vm`/`vt`/`t.tiktok.com` and `www.tiktok.com/t/...`), and public profile fetching via `yt-dlp` (`repost_count` -> `shares`, `generic_caption` marked `partial`, zero media downloads); real Chrome Browser Bridge (`@jackwener/opencli@2.0.3` + Extension `1.0.27`) capture of page-generated `/api/search/general/full/` (`browser_network`) and `/api/comment/list/` comments (guest-capable, never calling `opencli tiktok comment`) with honest `browser_dom` (`incomplete=true`) fallback; Google News `/rss/articles/` decoder -> `yt-dlp` enrichment for zero-browser/Muse Online environments; non-colliding FTS5 comment/video archive identity `(platform, kind, id)`.
 - **Zero-Login X & Facebook Discovery + Google News Decoder**: `SearXNG` + `Google News RSS` (`batchexecute` URL decoder) + automatic `FxEmbed`/`CDN` tweet hydration + `DuckDuckGo` fallback.
-- **Timezone-Aware Watchlists (`Asia/Ho_Chi_Minh`)**: Track curated X, Bluesky, Telegram, Reddit, YouTube, GitHub, and RSS sources, filter by `--since today|morning|24h|7d` in UTC+7, deduplicate, and archive every post to FTS5.
-- **Provider Circuit-Breaker & Honest Error Taxonomy**: SQLite-backed `provider_health` cooldowns honoring `Retry-After`, `provider_errors`, `degraded`, `coverage`, distinguishing `NO_RESULTS` from `RATE_LIMITED` / `UPSTREAM_UNAVAILABLE` / `SESSION_EXPIRED`.
-- **Optional Read-Only Session & Official X API Backends**: Plug in `jackwener/twitter-cli`, `vladkens/twscrape`, or Official X API v2 (`OMNISIFT_X_BEARER_TOKEN`) when real-time global X search is needed (strictly isolated from web/public layers).
-- **4 interfaces out of the box**: CLI (`omnisift`), 15-tool MCP Server (`omnisift-mcp` via `stdio` / `streamable-http` / `sse`), Python SDK (`OmniClient`), and `SKILL.md`.
+- **Timezone-Aware Watchlists (`Asia/Ho_Chi_Minh`)**: Track curated X, TikTok, Bluesky, Telegram, Reddit, YouTube, GitHub, and RSS sources, filter by `--since today|morning|24h|7d` in UTC+7, deduplicate, and archive every post to FTS5.
+- **Provider Circuit-Breaker & Honest Error Taxonomy**: SQLite-backed `provider_health` cooldowns honoring `Retry-After`, `provider_errors`, `degraded`, `incomplete`, `coverage`, distinguishing `NO_RESULTS` from `RATE_LIMITED` / `UPSTREAM_UNAVAILABLE` / `SESSION_EXPIRED` / `AUTH_WALL` / `UNSUPPORTED`, and catching HTTP 200 JSON error envelopes.
+- **4 interfaces out of the box**: CLI (`omnisift`), 16-tool MCP Server (`omnisift-mcp` via `stdio` / `streamable-http` / `sse`), Python SDK (`OmniClient`), and `SKILL.md`.
 
 ## Quick Install
 
@@ -18,25 +18,32 @@ uv tool install --editable git+https://github.com/DrStrangeVN/omnisift
 # Or from a local clone:
 uv tool install --editable /path/to/omnisift
 
+# Optional TikTok comments extra (not installed by default):
+# uv pip install "omnisift[tiktok-api]"
+
+# Optional OpenCLI browser adapter (requires Chrome Browser Bridge + logged-in tab):
+# npm install --prefix ~/.local @jackwener/opencli@2.0.3
+
 omnisift doctor
 ```
 
 ## CLI Quick Reference
 
 ```bash
-# Single X post (supports /i/web/status/ too) & Google News wrapper auto-decode
+# Single X post & TikTok video/shortlink (zero login via yt-dlp)
 omnisift fetch "https://x.com/nhutqui2309/status/2122510785717162216" --format markdown
-omnisift fetch "https://x.com/i/web/status/2122510785717162216" --format json
+omnisift fetch "https://www.tiktok.com/@tiktok/video/7710348513128828191" --format json
+omnisift fetch "https://www.tiktok.com/t/ZSr123456/" --format json
 
-# Zero-login X profile & timeline (FxEmbed v2 + cursor pagination)
+# Zero-login X & TikTok profiles
 omnisift profile x simonw --limit 10 --max-pages 2 --format markdown
+omnisift profile tiktok davidteathercodes --limit 10 --format json
 
-# Watchlist monitoring with UTC+7 time-window filter
-omnisift watchlist add ai x simonw
-omnisift watchlist add ai telegram durov
-omnisift watchlist run ai --since 24h --tz Asia/Ho_Chi_Minh --format markdown
+# TikTok comments (requires OMNISIFT_TIKTOK_SERVICE_URL or optional TikTokApi + storage_state/ms_token)
+omnisift comments "https://www.tiktok.com/@tiktok/video/7710348513128828191" --limit 20 --cursor 20 --format json
 
-# Multi-source search & deep research
+# Multi-source search (explicit --backend overrides config > auto; --max-pages / --cursor when supported)
+omnisift search "AI tools" --sources tiktok --limit 5 --max-pages 2 --format json
 omnisift search "google ultra thủ thuật" --sources x --limit 5 --format markdown
 omnisift search "AI agents" --sources news,hn,github,wikipedia,arxiv --since 7d --format markdown
 omnisift research "Model Context Protocol" --fetch-top 3 --format markdown --out briefing.md
@@ -50,11 +57,22 @@ omnisift archive-search "Model Context" --format markdown
 omnisift health
 ```
 
-## Muse Online / Multi-Agent Setup
+## Backend Precedence & TikTok Capabilities
 
-* **Muse Online (zero-install)**:
-  * `uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift search "AI agents" --sources all --format markdown`
-  * MCP stdio: `uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift-mcp`
+- **Backend Precedence**: explicit call override (`--backend` / `backend` when passed) **>** configured setting (`OMNISIFT_TIKTOK_FETCH_BACKEND` / `OMNISIFT_TIKTOK_SEARCH_BACKEND` / `OMNISIFT_X_BACKEND`) **>** `"auto"`.
+- **Single video & `/t/` shortlinks (`fetch`)**: Works zero-login via `yt-dlp --dump-single-json --skip-download --no-playlist` (`repost_count` -> `metrics.shares`; Douyin & lookalike domains rejected). Passing `--backend service` uses `OMNISIFT_TIKTOK_SERVICE_URL` directly without calling `yt-dlp`.
+- **Public creator profile (`profile tiktok`)**: Zero-login via `yt-dlp --flat-playlist` (or optional `opencli`). Neither `yt-dlp` nor `opencli@2.0.3` supports profile `--cursor`; passing `--cursor` on TikTok profile returns `UNSUPPORTED`.
+- **Keyword search (`search --sources tiktok`)**: Native search uses `opencli` (`@jackwener/opencli@2.0.3`, first page `offset=0` only — passing `--cursor` returns `UNSUPPORTED` for OpenCLI; 100-char truncated captions are automatically enriched via `yt-dlp`). Without Chrome Bridge, falls back to Google News wrapper decoding -> `yt-dlp` video enrichment; unresolved hits stay marked `kind="reference"`, `incomplete=true`, `published_at=null`.
+- **Photo slideshows (`/photo/`) & comments (`comments`)**: `yt-dlp` photo support applies only when explicit `images` are extracted (`opencli@2.0.3` has no `tiktok video`/`photo` command); otherwise `/photo/` returns `UNSUPPORTED`. Comments require `OMNISIFT_TIKTOK_SERVICE_URL` (`generic` or `evil0ctal_v5`) or optional `TikTokApi` + `OMNISIFT_TIKTOK_STORAGE_STATE_PATH` / `OMNISIFT_TIKTOK_MS_TOKEN`.
+
+## Muse Local & Muse Online Setup
+
+* **Muse Local (with Chrome Bridge)**:
+  * `omnisift mcp-config --client muse` (includes `muse_local_mcp_stdio` using `/Users/steven/.local/bin/omnisift-mcp`).
+* **Muse Online (zero-install cloud sandbox)**:
+  * `uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift search "macOS tips" --sources tiktok --backend web --limit 5 --format markdown`
+  * MCP stdio (set `OMNISIFT_TIKTOK_SEARCH_BACKEND=web` for zero-browser cloud fast path): `uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift-mcp`
+  * Streamable HTTP (stateless): `uv run omnisift-mcp --transport streamable-http --host 0.0.0.0 --port 8000 --stateless`
 * **Antigravity / Claude Code / Cursor (`mcp_config.json`)** & **Codex (`~/.codex/config.toml`)**: run `omnisift mcp-config --client all`.
 
 ## Environment Variables (All Optional)
@@ -62,11 +80,22 @@ omnisift health
 - `OMNISIFT_SEARXNG_URL` — Self-hosted SearXNG base URL
 - `OMNISIFT_RSSHUB_URL` — Self-hosted RSSHub base URL
 - `OMNISIFT_NITTER_MIRRORS` — Comma-separated Nitter/XCancel mirrors
-- `OMNISIFT_PROXY` — HTTP/SOCKS5 proxy URL (cloud `NO_PROXY` is bypassed cleanly for external hosts; set `OMNISIFT_RESPECT_NO_PROXY=1` to disable)
+- `OMNISIFT_PROXY` — HTTP/SOCKS5 proxy URL (cloud `NO_PROXY` is bypassed cleanly; set `OMNISIFT_RESPECT_NO_PROXY=1` to disable)
 - `OMNISIFT_X_BACKEND` — `auto` (default), `session`, `official`, `public`, `web`, or `archive`
 - `OMNISIFT_X_SESSION_PROVIDER` — `twitter_cli` (default) or `twscrape`
 - `OMNISIFT_X_AUTH_TOKEN` / `OMNISIFT_X_CT0` — Optional read-only X session cookies (passed strictly to `x_session.py` only)
 - `OMNISIFT_X_BEARER_TOKEN` — Optional Official X API v2 Bearer token
 - `OMNISIFT_TWITTER_CLI_BIN` — Path/name of `twitter-cli` executable (default `twitter`)
+- `OMNISIFT_TIKTOK_FETCH_BACKEND` — `auto` (default), `ytdlp`, `service`, `browser`/`opencli`, or `archive`
+- `OMNISIFT_TIKTOK_SEARCH_BACKEND` — `auto` (default), `opencli`/`browser`, `service`, `web`, or `archive`
+- `OMNISIFT_YT_DLP_BIN` — Path/name of `yt-dlp` executable (default `yt-dlp`)
+- `OMNISIFT_OPENCLI_BIN` — Path/name of `opencli` executable (default `opencli`)
+- `OMNISIFT_TIKTOK_STORAGE_STATE_PATH` — Playwright storage-state JSON passed into `TikTokApi.create_sessions(context_options=...)`
+- `OMNISIFT_TIKTOK_MS_TOKEN` — Optional TikTok `ms_token` for optional `TikTokApi` comments reader
+- `OMNISIFT_TIKTOK_SERVICE_URL` / `OMNISIFT_TIKTOK_SERVICE_TOKEN` — Optional external TikTok service endpoint and bearer token
+- `OMNISIFT_TIKTOK_SERVICE_FLAVOR` — `generic` (default) or `evil0ctal_v5`
+- `OMNISIFT_TIKTOK_ENRICH_TOP` — Max canonical TikTok web-search URLs enriched via `yt-dlp` (default `5`)
+- `OMNISIFT_TIKTOK_MAX_PAGES` — Max TikTok pagination pages per search (default `2`)
+- `OMNISIFT_TIKTOK_OPERATION_TIMEOUT_SECONDS` — Per-operation TikTok subprocess/API timeout (default `45.0`)
 - `OMNISIFT_FB_COOKIE` — Optional fallback cookie for Facebook
 - `GITHUB_TOKEN` — Optional GitHub token for higher REST rate limits

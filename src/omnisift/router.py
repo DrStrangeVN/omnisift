@@ -18,6 +18,12 @@ from omnisift.adapters.reddit import fetch_reddit_url
 from omnisift.adapters.rss import fetch_rss_url
 from omnisift.adapters.search import multi_search
 from omnisift.adapters.telegram import fetch_telegram_url
+from omnisift.adapters.tiktok import (
+    fetch_tiktok_comments_by_url,
+    fetch_tiktok_profile,
+    fetch_tiktok_url,
+    is_tiktok_url,
+)
 from omnisift.adapters.web import extract_structured_url, fetch_web_url
 from omnisift.adapters.x_twitter import fetch_x_profile, fetch_x_url
 from omnisift.adapters.youtube import fetch_youtube_url
@@ -58,6 +64,8 @@ def detect_platform(url: str) -> Platform:
         return Platform.TELEGRAM
     if "youtube.com" in host or "youtu.be" in host:
         return Platform.YOUTUBE
+    if is_tiktok_url(url):
+        return Platform.TIKTOK
     if host == "github.com" or host == "www.github.com":
         return Platform.GITHUB
     if host.endswith(".wikipedia.org"):
@@ -140,6 +148,8 @@ class OmniClient:
             res = await fetch_telegram_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.YOUTUBE:
             res = await fetch_youtube_url(self.ctx, target_url, limit=limit)
+        elif platform == Platform.TIKTOK:
+            res = await fetch_tiktok_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.GITHUB:
             res = await fetch_github_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.WIKIPEDIA:
@@ -218,6 +228,10 @@ class OmniClient:
             res = await fetch_youtube_url(
                 self.ctx, f"https://www.youtube.com/@{clean}", limit=limit
             )
+        elif platform == Platform.TIKTOK:
+            res = await fetch_tiktok_profile(
+                self.ctx, clean, limit=limit, cursor=cursor, max_pages=max_pages, cache=self.cache
+            )
         elif platform == Platform.GITHUB:
             res = await fetch_github_url(self.ctx, f"https://github.com/{clean}", limit=limit)
         else:
@@ -241,7 +255,9 @@ class OmniClient:
         since: str | None = None,
         until: str | None = None,
         timezone: str = "Asia/Ho_Chi_Minh",
-        backend: str = "auto",
+        backend: str | None = None,
+        cursor: str | None = None,
+        max_pages: int = 1,
         use_cache: bool = True,
     ) -> ScrapeResult:
         """Search across social networks and web without login."""
@@ -259,6 +275,10 @@ class OmniClient:
                 "until": until,
                 "tz": timezone,
                 "backend": backend,
+                "tiktok_search_backend": self.config.tiktok_search_backend,
+                "x_backend": self.config.x_backend,
+                "cursor": cursor,
+                "max_pages": max_pages,
             },
         )
         if use_cache and (cached := self.cache.get(key)):
@@ -276,9 +296,39 @@ class OmniClient:
             until=until,
             timezone=timezone,
             backend=backend,
+            cursor=cursor,
+            max_pages=max_pages,
             cache=self.cache,
         )
         self._cache_and_archive(key, query, res, use_cache=use_cache)
+        return res
+
+    async def comments(
+        self,
+        url: str,
+        *,
+        limit: int = 20,
+        cursor: str | None = None,
+        use_cache: bool = True,
+    ) -> ScrapeResult:
+        """Fetch comments for a supported social post/video URL (e.g. TikTok)."""
+        key = CacheStore.make_key("comments", url, {"limit": limit, "cursor": cursor})
+        if use_cache and (cached := self.cache.get(key)):
+            res = ScrapeResult.model_validate(cached)
+            res.cached = True
+            return res
+
+        if is_tiktok_url(url):
+            res = await fetch_tiktok_comments_by_url(self.ctx, url, limit=limit, cursor=cursor)
+        else:
+            res = ScrapeResult(
+                ok=False,
+                platform=detect_platform(url),
+                query_or_url=url,
+                error_code=ErrorCode.UNSUPPORTED,
+                error_message="Lệnh `comments` hiện chỉ hỗ trợ URL TikTok video/photo.",
+            )
+        self._cache_and_archive(key, url, res, use_cache=use_cache)
         return res
 
     async def research(

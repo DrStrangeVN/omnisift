@@ -7,8 +7,10 @@ import warnings
 warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
 
 import asyncio  # noqa: E402
+import importlib.util  # noqa: E402
 import json  # noqa: E402
 import shutil  # noqa: E402
+import subprocess  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -102,7 +104,7 @@ def batch(
 @app.command()
 def profile(
     platform: Platform = typer.Argument(
-        ..., help="Platform: x, bluesky, telegram, reddit, facebook, youtube, github."
+        ..., help="Platform: x, bluesky, telegram, reddit, facebook, youtube, tiktok, github."
     ),
     handle: str = typer.Argument(..., help="Handle or page slug (with or without @)."),
     limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
@@ -138,7 +140,7 @@ def search(
         "web,news,hn,x,reddit,bluesky",
         "--sources",
         "-s",
-        help="Comma-separated: web,news,hn,github,wikipedia,arxiv,mastodon,x,facebook,reddit,bluesky,telegram,youtube or 'all'.",
+        help="Comma-separated: web,news,hn,github,wikipedia,arxiv,mastodon,x,facebook,reddit,bluesky,telegram,youtube,tiktok or 'all'.",
     ),
     limit: int = typer.Option(8, "--limit", "-n", min=1, max=30, help="Max results per source."),
     sort: str = typer.Option(
@@ -153,8 +155,14 @@ def search(
     tz: str = typer.Option(
         "Asia/Ho_Chi_Minh", "--tz", help="Timezone for local date/shortcut resolution."
     ),
-    backend: str = typer.Option(
-        "auto", "--backend", help="X backend: auto, session, official, public, web, archive."
+    backend: str | None = typer.Option(
+        None,
+        "--backend",
+        help="Explicit backend override (overrides config): auto, session, official, public, browser, opencli, service, web, archive.",
+    ),
+    cursor: str | None = typer.Option(None, "--cursor", help="Pagination cursor (when supported)."),
+    max_pages: int = typer.Option(
+        1, "--max-pages", min=1, max=5, help="Max pagination pages (when backend supports it)."
     ),
     fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
     out: Path | None = typer.Option(None, "--out", "-o"),
@@ -173,6 +181,8 @@ def search(
             until=until,
             timezone=tz,
             backend=backend,
+            cursor=cursor,
+            max_pages=max_pages,
             use_cache=not no_cache,
         )
     )
@@ -229,7 +239,7 @@ def watchlist_list() -> None:
 def watchlist_add(
     name: str = typer.Argument(..., help="Watchlist name (e.g. 'tech', 'ai')."),
     platform: Platform = typer.Argument(
-        ..., help="Platform: x, bluesky, telegram, reddit, youtube, github, rss."
+        ..., help="Platform: x, bluesky, telegram, reddit, youtube, tiktok, github, rss."
     ),
     target: str = typer.Argument(..., help="Handle, channel slug, or RSS URL."),
     label: str | None = typer.Option(None, "--label", "-l", help="Optional display label."),
@@ -407,6 +417,23 @@ def archive_search(
 
 
 @app.command()
+def comments(
+    url: str = typer.Argument(..., help="TikTok video/photo URL to read comments from."),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=100),
+    cursor: str | None = typer.Option(None, "--cursor", help="Pagination cursor."),
+    fmt: OutputFormat = typer.Option(OutputFormat.JSON, "--format", "-f"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+    no_cache: bool = typer.Option(False, "--no-cache"),
+) -> None:
+    """Fetch comments for a supported video/post URL (read-only)."""
+    client = OmniClient()
+    res = asyncio.run(client.comments(url, limit=limit, cursor=cursor, use_cache=not no_cache))
+    _emit_scrape(res.model_dump_json(indent=2), res.to_markdown(), res.items, fmt, out)
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def health(
     reset: bool = typer.Option(
         False, "--reset", help="Reset all provider circuit-breaker cooldowns."
@@ -428,8 +455,50 @@ def doctor() -> None:
     client = OmniClient(cfg)
     cache_stats = client.cache.stats()
     repo_root = Path(__file__).resolve().parents[2]
+
+    yt_dlp_path = shutil.which(cfg.yt_dlp_bin)
+    yt_dlp_ver: str | None = None
+    if yt_dlp_path:
+        try:
+            ver_out = subprocess.run(
+                [yt_dlp_path, "--version"], capture_output=True, text=True, timeout=5
+            )
+            if ver_out.returncode == 0:
+                yt_dlp_ver = ver_out.stdout.strip()
+        except Exception:
+            pass
+
+    opencli_path = shutil.which(cfg.opencli_bin)
+    opencli_bridge_connected = False
+    opencli_daemon_version: str | None = None
+    opencli_extension_version: str | None = None
+    if opencli_path:
+        try:
+            st_out = subprocess.run(
+                [opencli_path, "daemon", "status"], capture_output=True, text=True, timeout=3
+            )
+            if st_out.returncode == 0 and st_out.stdout.strip():
+                st_json = json.loads(st_out.stdout)
+                st_data = st_json.get("data") if isinstance(st_json.get("data"), dict) else st_json
+                if isinstance(st_data, dict):
+                    opencli_bridge_connected = bool(st_data.get("extensionConnected"))
+                    if st_data.get("daemonVersion"):
+                        opencli_daemon_version = str(st_data.get("daemonVersion"))
+                    if st_data.get("extensionVersion"):
+                        opencli_extension_version = str(st_data.get("extensionVersion"))
+                    elif isinstance(st_data.get("profiles"), list) and st_data["profiles"]:
+                        p0 = st_data["profiles"][0]
+                        if isinstance(p0, dict) and p0.get("extensionVersion"):
+                            opencli_extension_version = str(p0.get("extensionVersion"))
+        except Exception:
+            pass
+
+    storage_state_ok = bool(
+        cfg.tiktok_storage_state_path and Path(cfg.tiktok_storage_state_path).expanduser().exists()
+    )
+
     report = {
-        "omnisift_version": "0.3.0",
+        "omnisift_version": "0.4.3",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",
@@ -446,6 +515,22 @@ def doctor() -> None:
         "x_session_provider": cfg.x_session_provider,
         "twitter_cli_available": bool(shutil.which(cfg.twitter_cli_bin)),
         "x_bearer_configured": bool(cfg.x_bearer_token),
+        "tiktok": {
+            "fetch_backend": cfg.tiktok_fetch_backend,
+            "search_backend": cfg.tiktok_search_backend,
+            "yt_dlp_installed": bool(yt_dlp_path),
+            "yt_dlp_version": yt_dlp_ver,
+            "opencli_installed": bool(opencli_path),
+            "opencli_bridge_connected": opencli_bridge_connected,
+            "opencli_daemon_version": opencli_daemon_version,
+            "opencli_extension_version": opencli_extension_version,
+            "opencli_browser_capture_available": opencli_bridge_connected,
+            "tiktok_api_installed": importlib.util.find_spec("TikTokApi") is not None,
+            "tiktok_service_configured": bool(cfg.tiktok_service_url),
+            "tiktok_service_flavor": cfg.tiktok_service_flavor,
+            "tiktok_storage_state_configured": storage_state_ok,
+            "tiktok_ms_token_configured": bool(cfg.tiktok_ms_token),
+        },
         "optional_cookies_configured": {
             "x_auth_token": bool(cfg.x_auth_token),
             "x_ct0": bool(cfg.x_ct0),
@@ -481,19 +566,28 @@ def mcp_config(
         "codex_toml": (
             f'[mcp_servers.omnisift]\ncommand = "{local_bin}"\nargs = ["--transport", "stdio"]\n'
         ),
-        "muse_online_zero_install": {
-            "mcp_stdio": {
+        "muse_local_and_online": {
+            "muse_local_mcp_stdio": {
+                "command": local_bin,
+                "args": ["--transport", "stdio"],
+                "env": {"OMNISIFT_TIKTOK_SEARCH_BACKEND": "auto"},
+            },
+            "muse_online_mcp_stdio": {
                 "command": "uvx",
                 "args": [
                     "--from",
                     "git+https://github.com/DrStrangeVN/omnisift",
                     "omnisift-mcp",
                 ],
+                "env": {"OMNISIFT_TIKTOK_SEARCH_BACKEND": "web"},
             },
+            "muse_online_streamable_http": (
+                f"uv --directory {repo_root} run omnisift-mcp --transport streamable-http --host 0.0.0.0 --port 8000 --stateless"
+            ),
             "cli_examples": [
-                f'{uvx_github} omnisift search "AI agents" --sources all --format markdown',
+                f'{uvx_github} omnisift search "AI agents" --sources all --backend web --format markdown',
+                f'{uvx_github} omnisift search "macOS tips" --sources tiktok --backend web --limit 5 --format markdown',
                 f'{uvx_github} omnisift fetch "https://x.com/jack/status/20" --format json',
-                f"uv --directory {repo_root} run omnisift-mcp --transport streamable-http --host 0.0.0.0 --port 8000 --stateless",
             ],
         },
     }
@@ -502,7 +596,7 @@ def mcp_config(
         "claude": "antigravity_claude_cursor_json",
         "cursor": "antigravity_claude_cursor_json",
         "codex": "codex_toml",
-        "muse": "muse_online_zero_install",
+        "muse": "muse_local_and_online",
     }
     sel = client_name.lower().strip()
     if sel in key_map:

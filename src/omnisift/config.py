@@ -37,6 +37,19 @@ class OmniConfig(BaseModel):
     x_bearer_token: str | None = Field(default=None)
     twitter_cli_bin: str = Field(default="twitter")
     facebook_cookie: str | None = Field(default=None)
+    # TikTok optional backends & strict operation bounds
+    tiktok_fetch_backend: str = Field(default="auto")
+    tiktok_search_backend: str = Field(default="auto")
+    yt_dlp_bin: str = Field(default="yt-dlp")
+    opencli_bin: str = Field(default="opencli")
+    tiktok_storage_state_path: str | None = Field(default=None)
+    tiktok_ms_token: str | None = Field(default=None)
+    tiktok_service_url: str | None = Field(default=None)
+    tiktok_service_token: str | None = Field(default=None)
+    tiktok_service_flavor: str = Field(default="generic")
+    tiktok_enrich_top: int = Field(default=5)
+    tiktok_max_pages: int = Field(default=2)
+    tiktok_operation_timeout_seconds: float = Field(default=45.0)
 
     @property
     def db_path(self) -> Path:
@@ -80,15 +93,33 @@ def load_config() -> OmniConfig:
         "OMNISIFT_X_BEARER_TOKEN": "x_bearer_token",
         "OMNISIFT_TWITTER_CLI_BIN": "twitter_cli_bin",
         "OMNISIFT_FB_COOKIE": "facebook_cookie",
+        "OMNISIFT_TIKTOK_FETCH_BACKEND": "tiktok_fetch_backend",
+        "OMNISIFT_TIKTOK_SEARCH_BACKEND": "tiktok_search_backend",
+        "OMNISIFT_YT_DLP_BIN": "yt_dlp_bin",
+        "OMNISIFT_OPENCLI_BIN": "opencli_bin",
+        "OMNISIFT_TIKTOK_STORAGE_STATE_PATH": "tiktok_storage_state_path",
+        "OMNISIFT_TIKTOK_MS_TOKEN": "tiktok_ms_token",
+        "OMNISIFT_TIKTOK_SERVICE_URL": "tiktok_service_url",
+        "OMNISIFT_TIKTOK_SERVICE_TOKEN": "tiktok_service_token",
+        "OMNISIFT_TIKTOK_SERVICE_FLAVOR": "tiktok_service_flavor",
     }
     for env_key, field_name in env_map.items():
         val = os.environ.get(env_key)
         if val:
             data[field_name] = val.strip()
 
-    if ttl := os.environ.get("OMNISIFT_CACHE_TTL"):
+    for int_env, field_name in (
+        ("OMNISIFT_CACHE_TTL", "cache_ttl_seconds"),
+        ("OMNISIFT_TIKTOK_ENRICH_TOP", "tiktok_enrich_top"),
+        ("OMNISIFT_TIKTOK_MAX_PAGES", "tiktok_max_pages"),
+    ):
+        if raw_int := os.environ.get(int_env):
+            with contextlib.suppress(ValueError):
+                data[field_name] = int(raw_int)
+
+    if raw_float := os.environ.get("OMNISIFT_TIKTOK_OPERATION_TIMEOUT_SECONDS"):
         with contextlib.suppress(ValueError):
-            data["cache_ttl_seconds"] = int(ttl)
+            data["tiktok_operation_timeout_seconds"] = float(raw_float)
 
     if mirrors := os.environ.get("OMNISIFT_NITTER_MIRRORS"):
         data["nitter_mirrors"] = [m.strip().rstrip("/") for m in mirrors.split(",") if m.strip()]

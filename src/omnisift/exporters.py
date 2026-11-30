@@ -30,6 +30,8 @@ def render_items(items: list[IntelItem], fmt: OutputFormat) -> str:
                 "likes",
                 "reposts",
                 "replies",
+                "comments",
+                "shares",
                 "views",
                 "strategy_used",
                 "text",
@@ -53,6 +55,10 @@ def render_items(items: list[IntelItem], fmt: OutputFormat) -> str:
                     item.metrics.replies
                     if item.metrics and item.metrics.replies is not None
                     else "",
+                    item.metrics.comments
+                    if item.metrics and item.metrics.comments is not None
+                    else "",
+                    item.metrics.shares if item.metrics and item.metrics.shares is not None else "",
                     item.metrics.views if item.metrics and item.metrics.views is not None else "",
                     item.strategy_used,
                     item.text.replace("\n", " "),

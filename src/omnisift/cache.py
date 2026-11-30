@@ -9,8 +9,64 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 from omnisift.models import ErrorCode, IntelItem
+
+_TRACKING_PARAMS = {
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "_t",
+    "_r",
+    "is_from_webapp",
+    "sender_device",
+    "web_id",
+    "referer_url",
+    "refer",
+    "oc",
+}
+
+
+def canonicalize_archive_url(url: str) -> str:
+    """Strip common tracking query parameters and fragment while keeping meaningful resource IDs."""
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return url.strip()
+    kept = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+        if k.lower() not in _TRACKING_PARAMS
+    ]
+    new_query = urlencode(kept, doseq=True)
+    return parsed._replace(query=new_query, fragment="").geturl()
+
+
+def make_archive_key(item: IntelItem) -> str:
+    """Compute stable non-colliding archive primary key across comments, videos, and URLs."""
+    arch_url = canonicalize_archive_url(item.url)
+    if item.kind == "comment":
+        parent_vid = str(item.extra.get("parent_video_id") or "").strip()
+        if item.id:
+            return (
+                f"{item.platform.value}:comment:{parent_vid}:{item.id}"
+                if parent_vid
+                else f"{item.platform.value}:comment:{item.id}"
+            )
+        if "#" in item.url:
+            frag = item.url.split("#", 1)[1].strip()
+            if frag:
+                return f"{item.platform.value}:comment:{arch_url}#{frag}"
+        author_part = item.author.handle if item.author and item.author.handle else ""
+        digest = hashlib.sha256(f"{arch_url}|{author_part}|{item.text}".encode()).hexdigest()[:24]
+        return f"{item.platform.value}:comment:{digest}"
+
+    if item.id:
+        return f"{item.platform.value}:{item.kind}:{item.id}"
+    return arch_url
+
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_\u00C0-\u024F\u1E00-\u1EFF]+")
 
@@ -49,33 +105,134 @@ class CacheStore:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_scrape_cache_expires ON scrape_cache(expires_at)"
             )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS intel_archive (
-                    url TEXT PRIMARY KEY,
-                    platform TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    text TEXT NOT NULL,
-                    author TEXT NOT NULL,
-                    published_at TEXT NOT NULL,
-                    strategy_used TEXT NOT NULL,
-                    item_json TEXT NOT NULL,
-                    indexed_at REAL NOT NULL
+
+            archive_cols = [
+                row[1] for row in conn.execute("PRAGMA table_info(intel_archive)").fetchall()
+            ]
+            rebuilt_fts = False
+            if not archive_cols:
+                conn.execute(
+                    """
+                    CREATE TABLE intel_archive (
+                        archive_key TEXT PRIMARY KEY,
+                        url TEXT NOT NULL,
+                        platform TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        item_id TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        author TEXT NOT NULL,
+                        published_at TEXT NOT NULL,
+                        strategy_used TEXT NOT NULL,
+                        item_json TEXT NOT NULL,
+                        indexed_at REAL NOT NULL
+                    )
+                    """
                 )
-                """
-            )
-            conn.execute(
-                """
-                CREATE VIRTUAL TABLE IF NOT EXISTS intel_archive_fts USING fts5(
-                    url UNINDEXED,
-                    platform,
-                    title,
-                    text,
-                    author
+            elif "archive_key" not in archive_cols:
+                existing_rows = conn.execute(
+                    """
+                    SELECT url, platform, kind, title, text, author, published_at, strategy_used, item_json, indexed_at
+                    FROM intel_archive
+                    """
+                ).fetchall()
+                conn.execute("DROP TABLE IF EXISTS intel_archive_v2")
+                conn.execute(
+                    """
+                    CREATE TABLE intel_archive_v2 (
+                        archive_key TEXT PRIMARY KEY,
+                        url TEXT NOT NULL,
+                        platform TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        item_id TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        author TEXT NOT NULL,
+                        published_at TEXT NOT NULL,
+                        strategy_used TEXT NOT NULL,
+                        item_json TEXT NOT NULL,
+                        indexed_at REAL NOT NULL
+                    )
+                    """
                 )
-                """
-            )
+                for row in existing_rows:
+                    (
+                        r_url,
+                        r_plat,
+                        r_kind,
+                        r_title,
+                        r_text,
+                        r_author,
+                        r_pub,
+                        r_strat,
+                        r_json,
+                        r_ts,
+                    ) = row
+                    akey = r_url
+                    iid = ""
+                    try:
+                        parsed_item = IntelItem.model_validate_json(r_json)
+                        akey = make_archive_key(parsed_item)
+                        iid = str(parsed_item.id or "")
+                    except Exception:
+                        pass
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO intel_archive_v2 (
+                            archive_key, url, platform, kind, item_id, title, text, author,
+                            published_at, strategy_used, item_json, indexed_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            akey,
+                            r_url,
+                            r_plat,
+                            r_kind,
+                            iid,
+                            r_title,
+                            r_text,
+                            r_author,
+                            r_pub,
+                            r_strat,
+                            r_json,
+                            r_ts,
+                        ),
+                    )
+                conn.execute("DROP TABLE intel_archive")
+                conn.execute("ALTER TABLE intel_archive_v2 RENAME TO intel_archive")
+                rebuilt_fts = True
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_archive_url ON intel_archive(url)")
+
+            fts_cols = [
+                row[1] for row in conn.execute("PRAGMA table_info(intel_archive_fts)").fetchall()
+            ]
+            if fts_cols and "archive_key" not in fts_cols:
+                conn.execute("DROP TABLE intel_archive_fts")
+                fts_cols = []
+                rebuilt_fts = True
+            if not fts_cols:
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE intel_archive_fts USING fts5(
+                        archive_key UNINDEXED,
+                        url UNINDEXED,
+                        platform,
+                        title,
+                        text,
+                        author
+                    )
+                    """
+                )
+                rebuilt_fts = True
+
+            if rebuilt_fts:
+                conn.execute(
+                    """
+                    INSERT INTO intel_archive_fts (archive_key, url, platform, title, text, author)
+                    SELECT archive_key, url, platform, title, text, author FROM intel_archive
+                    """
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS provider_health (
@@ -157,6 +314,8 @@ class CacheStore:
             for item in items:
                 if not item.url:
                     continue
+                arch_url = canonicalize_archive_url(item.url)
+                archive_key = make_archive_key(item)
                 author_str = ""
                 if item.author:
                     author_str = " ".join(
@@ -169,11 +328,14 @@ class CacheStore:
                 conn.execute(
                     """
                     INSERT INTO intel_archive (
-                        url, platform, kind, title, text, author, published_at, strategy_used, item_json, indexed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(url) DO UPDATE SET
+                        archive_key, url, platform, kind, item_id, title, text, author,
+                        published_at, strategy_used, item_json, indexed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(archive_key) DO UPDATE SET
+                        url = excluded.url,
                         platform = excluded.platform,
                         kind = excluded.kind,
+                        item_id = excluded.item_id,
                         title = excluded.title,
                         text = excluded.text,
                         author = excluded.author,
@@ -183,9 +345,11 @@ class CacheStore:
                         indexed_at = excluded.indexed_at
                     """,
                     (
-                        item.url,
+                        archive_key,
+                        arch_url,
                         item.platform.value,
                         item.kind,
+                        str(item.id or ""),
                         title_str,
                         text_str,
                         author_str,
@@ -195,13 +359,13 @@ class CacheStore:
                         now,
                     ),
                 )
-                conn.execute("DELETE FROM intel_archive_fts WHERE url = ?", (item.url,))
+                conn.execute("DELETE FROM intel_archive_fts WHERE archive_key = ?", (archive_key,))
                 conn.execute(
                     """
-                    INSERT INTO intel_archive_fts (url, platform, title, text, author)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO intel_archive_fts (archive_key, url, platform, title, text, author)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (item.url, item.platform.value, title_str, text_str, author_str),
+                    (archive_key, arch_url, item.platform.value, title_str, text_str, author_str),
                 )
                 indexed += 1
         return indexed
@@ -231,7 +395,7 @@ class CacheStore:
                             """
                             SELECT a.item_json
                             FROM intel_archive_fts f
-                            JOIN intel_archive a ON a.url = f.url
+                            JOIN intel_archive a ON a.archive_key = f.archive_key
                             WHERE intel_archive_fts MATCH ? AND a.platform = ?
                             ORDER BY bm25(intel_archive_fts), a.indexed_at DESC
                             LIMIT ?
@@ -243,7 +407,7 @@ class CacheStore:
                             """
                             SELECT a.item_json
                             FROM intel_archive_fts f
-                            JOIN intel_archive a ON a.url = f.url
+                            JOIN intel_archive a ON a.archive_key = f.archive_key
                             WHERE intel_archive_fts MATCH ?
                             ORDER BY bm25(intel_archive_fts), a.indexed_at DESC
                             LIMIT ?

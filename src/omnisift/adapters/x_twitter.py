@@ -745,7 +745,7 @@ async def search_x(
     since: str | None = None,
     until: str | None = None,
     timezone: str = "Asia/Ho_Chi_Minh",
-    backend: str = "auto",
+    backend: str | None = None,
     cache: CacheStore | None = None,
 ) -> ScrapeResult:
     """Search X posts with configurable backends, circuit-breaker, FxEmbed hydration, and time filtering."""

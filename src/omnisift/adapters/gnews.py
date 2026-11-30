@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import feedparser
 
 from omnisift.adapters.base import AdapterContext, strip_html
-from omnisift.models import AuthorInfo, IntelItem, Platform
+from omnisift.models import AuthorInfo, ErrorCode, IntelItem, Platform, ProviderError
 
 _VIETNAMESE_RE = re.compile(
     r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]"
@@ -51,12 +51,20 @@ async def decode_google_news_url(ctx: AdapterContext, url: str) -> str:
         return url
 
     try:
-        page_resp = await ctx.http.get(
+        page_resp = None
+        for candidate in (
+            f"https://news.google.com/rss/articles/{art_id}",
             f"https://news.google.com/articles/{art_id}",
-            impersonate="chrome",
-            retries=0,
-        )
-        if page_resp.status_code != 200:
+        ):
+            resp = await ctx.http.get(
+                candidate,
+                impersonate="chrome",
+                retries=0,
+            )
+            if resp.status_code == 200 and _SG_RE.search(resp.text) and _TS_RE.search(resp.text):
+                page_resp = resp
+                break
+        if page_resp is None:
             return url
         sg_match = _SG_RE.search(page_resp.text)
         ts_match = _TS_RE.search(page_resp.text)
@@ -134,6 +142,7 @@ async def google_news_rss_query(
     platform: Platform = Platform.RSS,
     strategy: str = "google_news_rss",
     locale: str | None = None,
+    errors_out: list[ProviderError] | None = None,
 ) -> list[IntelItem]:
     """Query Google News RSS search with locale auto-detection and optional URL decoding."""
     use_vi = locale == "vi" or (locale is None and has_vietnamese_chars(query))
@@ -150,6 +159,19 @@ async def google_news_rss_query(
             retries=1,
         )
         if resp.status_code != 200:
+            if errors_out is not None:
+                code = (
+                    ErrorCode.RATE_LIMITED
+                    if resp.status_code == 429
+                    else ErrorCode.UPSTREAM_UNAVAILABLE
+                )
+                errors_out.append(
+                    ProviderError(
+                        provider="gnews_rss",
+                        code=code,
+                        message=f"Google News RSS HTTP {resp.status_code}",
+                    )
+                )
             return []
         feed = feedparser.parse(resp.text)
         entries = list(feed.entries[:limit])
@@ -158,7 +180,7 @@ async def google_news_rss_query(
 
         raw_links = [str(e.get("link") or "") for e in entries]
         if decode_urls:
-            sem = asyncio.Semaphore(5)
+            sem = asyncio.Semaphore(3)
 
             async def _dec(u: str) -> str:
                 if not u or not is_google_news_article_url(u):
@@ -189,5 +211,9 @@ async def google_news_rss_query(
                 )
             )
         return items
-    except Exception:
+    except Exception as exc:
+        if errors_out is not None:
+            errors_out.append(
+                ProviderError(provider="gnews_rss", code=ErrorCode.NETWORK_ERROR, message=str(exc))
+            )
         return []
