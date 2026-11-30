@@ -69,10 +69,23 @@ def _iso_from_ts(raw: Any) -> str | None:
     return str(raw).strip() or None
 
 
+def _canonical_comment_url(
+    video_id: str,
+    video_url: str | None = None,
+    cid: str = "",
+) -> str:
+    """Build canonical TikTok video/comment fragment URL from the source video URL (never commenter handle)."""
+    raw_base = (video_url or "").split("#", 1)[0].split("?", 1)[0].strip().rstrip("/")
+    base = raw_base or f"https://www.tiktok.com/@i/video/{video_id}"
+    return f"{base}#comment-{cid}" if cid else base
+
+
 def normalize_tiktok_comment(
     raw: dict[str, Any],
     video_id: str,
     strategy: str = "tiktok_api",
+    *,
+    video_url: str | None = None,
 ) -> IntelItem:
     """Normalize a TikTok comment/reply JSON record into IntelItem."""
     cid = str(raw.get("cid") or raw.get("id") or "")
@@ -105,7 +118,7 @@ def normalize_tiktok_comment(
         platform=Platform.TIKTOK,
         kind="comment",
         id=cid or None,
-        url=f"https://www.tiktok.com/@{handle or 'i'}/video/{video_id}#comment-{cid}",
+        url=_canonical_comment_url(video_id, video_url, cid),
         text=str(raw.get("text") or ""),
         author=AuthorInfo(
             name=name,
@@ -124,6 +137,7 @@ def parse_bridge_comments_network_body(
     video_id: str,
     *,
     limit: int = 20,
+    video_url: str | None = None,
 ) -> tuple[list[IntelItem], str | None, bool, ErrorCode, str | None]:
     """Parse captured `/api/comment/list/` JSON response from Chrome Bridge."""
     if isinstance(body, str):
@@ -163,7 +177,9 @@ def parse_bridge_comments_network_body(
     for raw_c in raw_comments[:limit]:
         if not isinstance(raw_c, dict):
             continue
-        item = normalize_tiktok_comment(raw_c, video_id, strategy="browser_network")
+        item = normalize_tiktok_comment(
+            raw_c, video_id, strategy="browser_network", video_url=video_url
+        )
         item.extra["has_more"] = has_more
         if total_reported is not None:
             item.extra["total_reported"] = total_reported
@@ -176,6 +192,7 @@ def parse_bridge_comments_dom_rows(
     video_id: str,
     *,
     limit: int = 20,
+    video_url: str | None = None,
 ) -> list[IntelItem]:
     """Normalize DOM comment nodes honestly with `published_at=None` and `completeness=partial`."""
     items: list[IntelItem] = []
@@ -192,7 +209,7 @@ def parse_bridge_comments_dom_rows(
                 platform=Platform.TIKTOK,
                 kind="comment",
                 id=None,
-                url=f"https://www.tiktok.com/@i/video/{video_id}",
+                url=_canonical_comment_url(video_id, video_url),
                 text=text,
                 author=AuthorInfo(name=author_name) if author_name else None,
                 published_at=None,
@@ -341,7 +358,7 @@ async def fetch_tiktok_comments_chrome_bridge(
                 if body is None:
                     continue
                 parsed_c, n_cur, _hm, err_c, err_m = parse_bridge_comments_network_body(
-                    body, video_id, limit=limit
+                    body, video_id, limit=limit, video_url=video_url
                 )
                 for it in parsed_c:
                     ck = it.id or it.text
@@ -413,7 +430,9 @@ async def fetch_tiktok_comments_chrome_bridge(
                 ],
             )
 
-        dom_items = parse_bridge_comments_dom_rows(ev.get("rows") or [], video_id, limit=limit)
+        dom_items = parse_bridge_comments_dom_rows(
+            ev.get("rows") or [], video_id, limit=limit, video_url=video_url
+        )
         if dom_items:
             return ScrapeResult(
                 ok=True,
@@ -527,7 +546,9 @@ async def fetch_tiktok_comments(
                         raw_comments = []
                         next_cur = None
                     items = [
-                        normalize_tiktok_comment(c, video_id, strategy="tiktok_service")
+                        normalize_tiktok_comment(
+                            c, video_id, strategy="tiktok_service", video_url=video_url
+                        )
                         for c in (raw_comments if isinstance(raw_comments, list) else [])[:limit]
                         if isinstance(c, dict)
                     ]
@@ -619,7 +640,10 @@ async def fetch_tiktok_comments(
                             if isinstance(raw_dict, dict):
                                 items.append(
                                     normalize_tiktok_comment(
-                                        raw_dict, video_id, strategy="tiktok_api"
+                                        raw_dict,
+                                        video_id,
+                                        strategy="tiktok_api",
+                                        video_url=video_url,
                                     )
                                 )
                             cur_attr = getattr(comment, "cursor", None)

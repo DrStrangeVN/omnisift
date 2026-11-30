@@ -1401,7 +1401,7 @@ async def test_v043_muse_config_and_status_fields(monkeypatch: pytest.MonkeyPatc
         ),
     )
     status_json = json.loads(await omnisift_status())
-    assert status_json["version"] == "0.4.3"
+    assert status_json["version"] == "0.4.4"
     assert status_json["tools_count"] == 16
     assert status_json["mode"] == "local-bridge"
     assert status_json["tiktok"]["opencli_bridge_connected"] is True
@@ -1547,3 +1547,58 @@ async def test_v043_bridge_empty_http200_and_slider_captcha_returns_auth_wall(
         pe.provider == "chrome_bridge_comments" and pe.code == ErrorCode.AUTH_WALL
         for pe in res.provider_errors
     )
+
+
+def test_v044_comment_url_uses_video_owner_not_commenter_handle() -> None:
+    """Comment item URL must point to canonical video URL #comment-<cid>, keeping commenter in author."""
+    from omnisift.adapters.tiktok_api import (
+        parse_bridge_comments_dom_rows,
+        parse_bridge_comments_network_body,
+    )
+
+    video_id = "7074717081563942186"
+    source_video_url = (
+        "https://www.tiktok.com/@davidteathercodes/video/7074717081563942186?is_from_webapp=1#old"
+    )
+    raw_comment = {
+        "cid": "7279840335575302918",
+        "text": "nice vid",
+        "create_time": 1694969925,
+        "digg_count": 1,
+        "user": {"unique_id": "gabrielllvc", "nickname": "gabriel"},
+    }
+
+    with_url = normalize_tiktok_comment(
+        raw_comment, video_id, strategy="browser_network", video_url=source_video_url
+    )
+    assert (
+        with_url.url
+        == "https://www.tiktok.com/@davidteathercodes/video/7074717081563942186#comment-7279840335575302918"
+    )
+    assert with_url.author is not None
+    assert with_url.author.handle == "gabrielllvc"
+    assert with_url.author.url == "https://www.tiktok.com/@gabrielllvc"
+
+    without_url = normalize_tiktok_comment(raw_comment, video_id, strategy="tiktok_api")
+    assert (
+        without_url.url
+        == "https://www.tiktok.com/@i/video/7074717081563942186#comment-7279840335575302918"
+    )
+
+    net_items, _, _, err_c, _ = parse_bridge_comments_network_body(
+        {"status_code": 0, "comments": [raw_comment], "has_more": False},
+        video_id,
+        video_url=source_video_url,
+    )
+    assert err_c == ErrorCode.NONE
+    assert (
+        net_items[0].url
+        == "https://www.tiktok.com/@davidteathercodes/video/7074717081563942186#comment-7279840335575302918"
+    )
+
+    dom_items = parse_bridge_comments_dom_rows(
+        [{"text": "nice vid", "author": "gabriel"}],
+        video_id,
+        video_url=source_video_url,
+    )
+    assert dom_items[0].url == "https://www.tiktok.com/@davidteathercodes/video/7074717081563942186"

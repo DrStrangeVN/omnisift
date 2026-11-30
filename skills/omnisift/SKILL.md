@@ -3,7 +3,7 @@ name: omnisift
 description: Zero-login-first multi-platform social & web intelligence engine (X, TikTok, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Mastodon, Watchlist, Crawler, OSINT, FTS5 Archive). Use when an agent needs to read social posts, videos, comments, timelines, profiles, feeds, web articles, crawl sites, research topics, or check usernames without logging in.
 ---
 
-# omnisift — Social & Web Intel Skill (`v0.4.3`)
+# omnisift — Social & Web Intel Skill (`v0.4.4`)
 
 Use `omnisift` whenever you need public posts, short videos, comments, timelines, repos, papers, profiles, feeds, search hits, site crawls, structured extraction, or username recon without requiring account login.
 
@@ -26,7 +26,7 @@ omnisift fetch "<url>" --format markdown
 omnisift profile x <handle> --limit 15 --max-pages 2 --format markdown
 omnisift profile tiktok <handle> --limit 15 --format json
 
-# TikTok comments (uses OMNISIFT_TIKTOK_SERVICE_URL or optional TikTokApi + storage_state/ms_token; returns UNSUPPORTED if unconfigured)
+# TikTok comments (reads /api/comment/list/ via Chrome Bridge guest/session, OMNISIFT_TIKTOK_SERVICE_URL, or optional TikTokApi)
 omnisift comments "<tiktok_video_url>" --limit 20 --cursor 20 --format json
 
 # Cross-platform no-login search (omit --backend to respect config; explicit --backend overrides config)
@@ -57,7 +57,7 @@ uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift search "<query>"
 - **Backend precedence**: explicit override (`backend` / `--backend`) > configured setting (`tiktok_fetch_backend` / `tiktok_search_backend`) > `"auto"`.
 - **TikTok capability split**:
   - Single video, `/t/` / `vm` / `vt` shortlinks, and public profiles work zero-login via `yt-dlp` (`repost_count` -> `shares`).
-  - Native browser search tries `opencli@2.0.3` and, when Chrome Browser Bridge is connected, captures real `/api/search/general/full/` responses (`browser_network`) or visible DOM links (`browser_dom`, `incomplete=true`). On Muse Online/cloud without Bridge, use `--backend web` (`OMNISIFT_TIKTOK_SEARCH_BACKEND=web`) for fast Google News + `yt-dlp` enrichment.
+  - Native browser search tries `opencli@2.0.3` first (stock `opencli tiktok search` can fail upstream with JSON `PARSE_ERROR`) and, when Chrome Browser Bridge is connected, automatically preserves the upstream error in `provider_errors` (`degraded=true`) and recovers search via real `/api/search/general/full/` responses (`browser_network`, real `next_cursor`) or visible DOM links (`browser_dom`, `incomplete=true`). On Muse Online/cloud without Bridge, use `--backend web` (`OMNISIFT_TIKTOK_SEARCH_BACKEND=web`) for fast Google News + `yt-dlp` enrichment.
   - Comments read `/api/comment/list/` via Chrome Browser Bridge (works on public videos even in guest sessions, never calling `opencli tiktok comment`), or via `OMNISIFT_TIKTOK_SERVICE_URL` / optional `TikTokApi`.
 - `NO_RESULTS`: Providers executed cleanly and found zero matches (distinct from rate-limit/outage/error envelopes).
 - `UNSUPPORTED`: Capability or backend (e.g., comments unconfigured, `/photo/` without album extractor, profile `--cursor` on TikTok) is unavailable.
