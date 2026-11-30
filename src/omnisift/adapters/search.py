@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import asyncio
 
-import feedparser
 from ddgs import DDGS
 
-from omnisift.adapters.base import AdapterContext, strip_html
+from omnisift.adapters.base import AdapterContext
 from omnisift.models import (
     AuthorInfo,
     ErrorCode,
@@ -69,39 +68,17 @@ async def google_news_search(
     query: str,
     limit: int = 10,
 ) -> list[IntelItem]:
-    """Search Google News RSS feed without API keys or login."""
-    try:
-        resp = await ctx.http.get(
-            "https://news.google.com/rss/search",
-            params={"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"},
-            impersonate="chrome",
-            retries=1,
-        )
-        if resp.status_code != 200:
-            return []
-        feed = feedparser.parse(resp.text)
-        items: list[IntelItem] = []
-        for entry in feed.entries[:limit]:
-            link = str(entry.get("link") or "")
-            if not link:
-                continue
-            source_obj = entry.get("source")
-            source_title = source_obj.get("title") if isinstance(source_obj, dict) else None
-            items.append(
-                IntelItem(
-                    platform=Platform.RSS,
-                    kind="search_hit",
-                    url=link,
-                    title=str(entry.get("title") or "") or None,
-                    text=strip_html(str(entry.get("summary") or ""))[:1500],
-                    author=AuthorInfo(name=str(source_title)) if source_title else None,
-                    published_at=str(entry.get("published") or "") or None,
-                    strategy_used="google_news_rss",
-                )
-            )
-        return items
-    except Exception:
-        return []
+    """Search Google News RSS feed and decode wrapper links without API keys or login."""
+    from omnisift.adapters.gnews import google_news_rss_query
+
+    return await google_news_rss_query(
+        ctx,
+        query,
+        limit=limit,
+        decode_urls=True,
+        platform=Platform.RSS,
+        strategy="google_news_rss",
+    )
 
 
 async def hackernews_search(

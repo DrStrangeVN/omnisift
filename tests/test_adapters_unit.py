@@ -319,3 +319,40 @@ def test_github_and_knowledge_parsers() -> None:
     assert len(arxiv_items) == 1
     assert arxiv_items[0].title == "Agentic Web Scraping"
     assert arxiv_items[0].media[0].kind == "pdf"
+
+
+async def test_google_news_decode_and_locale_detection() -> None:
+    from omnisift.adapters.gnews import (
+        decode_google_news_url,
+        has_vietnamese_chars,
+        is_google_news_article_url,
+    )
+
+    assert has_vietnamese_chars("google ultra thủ thuật") is True
+    assert has_vietnamese_chars("google ai ultra tips") is False
+    assert is_google_news_article_url("https://news.google.com/rss/articles/CBMi123?oc=5") is True
+    assert is_google_news_article_url("https://news.google.com/rss/search?q=ai") is False
+
+    @dataclass
+    class _GNewsHttp:
+        async def get(self, url: str, **kwargs: object) -> HttpResponse:
+            return HttpResponse(
+                status_code=200,
+                url=url,
+                text='<div data-n-a-sg="SIG123" data-n-a-ts="1700000000"></div>',
+                headers={},
+            )
+
+        async def post(self, url: str, **kwargs: object) -> HttpResponse:
+            return HttpResponse(
+                status_code=200,
+                url=url,
+                text=r')]}\'\n[["wrb.fr","Fbv4je","[\"garturlres\",\"https://x.com/superalesha/status/123\",1]"]]',
+                headers={},
+            )
+
+    ctx = AdapterContext(config=OmniConfig(), http=_GNewsHttp())  # type: ignore[arg-type]
+    decoded = await decode_google_news_url(
+        ctx, "https://news.google.com/rss/articles/CBMiTestArt?oc=5"
+    )
+    assert decoded == "https://x.com/superalesha/status/123"

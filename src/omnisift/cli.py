@@ -290,7 +290,7 @@ def doctor() -> None:
     cache_stats = client.cache.stats()
     repo_root = Path(__file__).resolve().parents[2]
     report = {
-        "omnisift_version": "0.2.0",
+        "omnisift_version": "0.2.1",
         "python": sys.version.split()[0],
         "repo_root": str(repo_root),
         "omnisift_bin": shutil.which("omnisift") or "run via: uv run omnisift",

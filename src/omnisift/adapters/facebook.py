@@ -188,7 +188,26 @@ async def fetch_facebook_url(ctx: AdapterContext, url: str, limit: int = 15) -> 
 
 
 async def search_facebook(ctx: AdapterContext, query: str, limit: int = 15) -> ScrapeResult:
-    """Search public indexed Facebook posts/pages without login via DuckDuckGo/SearXNG."""
+    """Search public indexed Facebook posts/pages without login via Google News site:facebook.com + DDG fallback."""
+    from omnisift.adapters.gnews import google_news_rss_query
+
+    gnews_items = await google_news_rss_query(
+        ctx,
+        f"site:facebook.com {query}",
+        limit=limit,
+        decode_urls=True,
+        platform=Platform.FACEBOOK,
+        strategy="gnews_site_facebook",
+    )
+    if gnews_items:
+        return ScrapeResult(
+            ok=True,
+            platform=Platform.FACEBOOK,
+            query_or_url=query,
+            items=gnews_items,
+            strategy_used="gnews_site_facebook",
+        )
+
     from omnisift.adapters.search import ddg_search
 
     items = await ddg_search(

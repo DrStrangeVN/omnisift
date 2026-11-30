@@ -22,8 +22,29 @@ def test_detect_platform_urls() -> None:
     assert detect_platform("https://youtu.be/dQw4w9WgXcQ") == Platform.YOUTUBE
     assert detect_platform("https://github.com/astral-sh/uv") == Platform.GITHUB
     assert detect_platform("https://en.wikipedia.org/wiki/Python") == Platform.WIKIPEDIA
+    assert (
+        detect_platform("https://news.google.com/rss/articles/CBMiTestWrapper?oc=5") == Platform.WEB
+    )
+    assert detect_platform("https://news.google.com/rss/search?q=ai") == Platform.RSS
     assert detect_platform("https://example.com/blog/feed.xml") == Platform.RSS
     assert detect_platform("https://news.ycombinator.com/") == Platform.WEB
+
+
+def test_http_client_proxy_and_no_proxy_resolution(monkeypatch: object) -> None:
+    from omnisift.http_client import StealthHttpClient
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://egress.internal:8080")  # type: ignore[attr-defined]
+    monkeypatch.setenv("NO_PROXY", "*")  # type: ignore[attr-defined]
+    monkeypatch.setenv("no_proxy", "*")  # type: ignore[attr-defined]
+
+    client = StealthHttpClient()
+    ext_proxy, ext_bypass = client._resolve_proxy("https://x.com/jack/status/20")
+    assert ext_proxy == "http://egress.internal:8080"
+    assert ext_bypass is True
+
+    local_proxy, local_bypass = client._resolve_proxy("http://localhost:8000/mcp")
+    assert local_proxy is None
+    assert local_bypass is True
 
 
 def test_cache_store_and_fts5_archive(tmp_path: Path) -> None:

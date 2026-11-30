@@ -375,7 +375,71 @@ async def fetch_x_profile(ctx: AdapterContext, handle: str, limit: int = 20) -> 
 
 
 async def search_x(ctx: AdapterContext, query: str, limit: int = 15) -> ScrapeResult:
-    """Search X posts without login via Nitter search RSS -> DuckDuckGo site:x.com fallback."""
+    """Search X posts without login via Google News site:x.com + FxTwitter hydration, Nitter RSS, and DDG."""
+    import asyncio
+
+    from omnisift.adapters.gnews import google_news_rss_query, has_vietnamese_chars
+
+    # 1. Google News site:x.com RSS + batchexecute URL decode + FxTwitter hydration
+    gnews_items = await google_news_rss_query(
+        ctx,
+        f"site:x.com {query}",
+        limit=limit,
+        decode_urls=True,
+        platform=Platform.X,
+        strategy="gnews_site_x",
+    )
+    if len(gnews_items) < limit and has_vietnamese_chars(query):
+        en_items = await google_news_rss_query(
+            ctx,
+            f"site:x.com {query}",
+            limit=limit - len(gnews_items),
+            decode_urls=True,
+            platform=Platform.X,
+            strategy="gnews_site_x",
+            locale="en",
+        )
+        seen = {item.url for item in gnews_items}
+        for item in en_items:
+            if item.url not in seen:
+                seen.add(item.url)
+                gnews_items.append(item)
+
+    if gnews_items:
+        sem = asyncio.Semaphore(4)
+        hydrated_any = False
+
+        async def _hydrate(idx: int, item: IntelItem) -> tuple[int, IntelItem]:
+            nonlocal hydrated_any
+            if m := STATUS_RE.search(item.url):
+                async with sem:
+                    st = await fetch_x_status(
+                        ctx, m.group("user"), m.group("id"), original_url=item.url
+                    )
+                    if st.ok and st.items:
+                        hydrated_any = True
+                        full = st.items[0]
+                        full.strategy_used = f"gnews_site_x+{full.strategy_used}"
+                        return idx, full
+            return idx, item
+
+        hydrate_targets = [
+            _hydrate(idx, item) for idx, item in enumerate(gnews_items[: min(limit, 6)])
+        ]
+        if hydrate_targets:
+            updated = await asyncio.gather(*hydrate_targets)
+            for idx, item in updated:
+                gnews_items[idx] = item
+
+        return ScrapeResult(
+            ok=True,
+            platform=Platform.X,
+            query_or_url=query,
+            items=gnews_items[:limit],
+            strategy_used="gnews_site_x+fxtwitter" if hydrated_any else "gnews_site_x",
+        )
+
+    # 2. Nitter / XCancel RSS mirror pool
     encoded = quote_plus(query)
     for mirror in ctx.config.nitter_mirrors:
         rss_url = f"{mirror.rstrip('/')}/search/rss?f=tweets&q={encoded}"
@@ -394,7 +458,7 @@ async def search_x(ctx: AdapterContext, query: str, limit: int = 15) -> ScrapeRe
         except Exception:
             continue
 
-    # Reliable zero-login fallback: DuckDuckGo site-scoped search
+    # 3. Reliable zero-login fallback: DuckDuckGo site-scoped search
     from omnisift.adapters.search import ddg_search
 
     ddg_items = await ddg_search(
@@ -417,6 +481,6 @@ async def search_x(ctx: AdapterContext, query: str, limit: int = 15) -> ScrapeRe
         platform=Platform.X,
         query_or_url=query,
         error_code=ErrorCode.RATE_LIMITED,
-        error_message="Các mirror Nitter và fallback search đều không trả kết quả cho X.",
-        hint="Thử cấu hình OMNISIFT_SEARXNG_URL hoặc OMNISIFT_NITTER_MIRRORS.",
+        error_message="Không tìm thấy kết quả công khai trên X từ các nguồn không đăng nhập.",
+        hint="Thử rút gọn từ khóa tiếng Anh hoặc cấu hình OMNISIFT_SEARXNG_URL / OMNISIFT_NITTER_MIRRORS.",
     )

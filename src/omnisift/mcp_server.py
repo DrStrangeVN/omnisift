@@ -408,7 +408,7 @@ async def omnisift_status() -> str:
     client = OmniClient()
     return json.dumps(
         {
-            "version": "0.2.0",
+            "version": "0.2.1",
             "cache": client.cache.stats(),
             "searxng_url": client.config.searxng_url,
             "rsshub_url": client.config.rsshub_url,

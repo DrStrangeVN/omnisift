@@ -10,6 +10,7 @@ from omnisift.adapters.bluesky import fetch_bluesky_profile, fetch_bluesky_url
 from omnisift.adapters.crawler import crawl_site, map_site
 from omnisift.adapters.facebook import fetch_facebook_url
 from omnisift.adapters.github import fetch_github_url
+from omnisift.adapters.gnews import decode_google_news_url, is_google_news_article_url
 from omnisift.adapters.knowledge import fetch_wikipedia_url
 from omnisift.adapters.osint import check_username_osint
 from omnisift.adapters.reddit import fetch_reddit_url
@@ -59,7 +60,13 @@ def detect_platform(url: str) -> Platform:
         return Platform.GITHUB
     if host.endswith(".wikipedia.org"):
         return Platform.WIKIPEDIA
-    if path.endswith((".rss", ".xml", ".atom")) or "/rss" in path or "/feed" in path:
+    if is_google_news_article_url(url):
+        return Platform.WEB
+    if (
+        path.endswith((".rss", ".xml", ".atom", "/rss", "/rss/", "/feed", "/feed/"))
+        or "/rss/search" in path
+        or "/rss/topics" in path
+    ):
         return Platform.RSS
     return Platform.WEB
 
@@ -111,27 +118,33 @@ class OmniClient:
             res.cached = True
             return res
 
-        platform = detect_platform(url)
+        target_url = url
+        if is_google_news_article_url(url):
+            decoded = await decode_google_news_url(self.ctx, url)
+            if decoded != url:
+                target_url = decoded
+
+        platform = detect_platform(target_url)
         if platform == Platform.X:
-            res = await fetch_x_url(self.ctx, url, limit=limit)
+            res = await fetch_x_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.FACEBOOK:
-            res = await fetch_facebook_url(self.ctx, url, limit=limit)
+            res = await fetch_facebook_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.REDDIT:
-            res = await fetch_reddit_url(self.ctx, url, limit=limit)
+            res = await fetch_reddit_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.BLUESKY:
-            res = await fetch_bluesky_url(self.ctx, url, limit=limit)
+            res = await fetch_bluesky_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.TELEGRAM:
-            res = await fetch_telegram_url(self.ctx, url, limit=limit)
+            res = await fetch_telegram_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.YOUTUBE:
-            res = await fetch_youtube_url(self.ctx, url, limit=limit)
+            res = await fetch_youtube_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.GITHUB:
-            res = await fetch_github_url(self.ctx, url, limit=limit)
+            res = await fetch_github_url(self.ctx, target_url, limit=limit)
         elif platform == Platform.WIKIPEDIA:
-            res = await fetch_wikipedia_url(self.ctx, url)
+            res = await fetch_wikipedia_url(self.ctx, target_url)
         elif platform == Platform.RSS:
-            res = await fetch_rss_url(self.ctx, url, limit=limit)
+            res = await fetch_rss_url(self.ctx, target_url, limit=limit)
         else:
-            res = await fetch_web_url(self.ctx, url, prefer_jina=prefer_jina)
+            res = await fetch_web_url(self.ctx, target_url, prefer_jina=prefer_jina)
 
         self._cache_and_archive(key, url, res, use_cache=use_cache)
         return res
