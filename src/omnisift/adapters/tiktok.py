@@ -653,20 +653,25 @@ async def search_tiktok(
     since_dt, until_dt = resolve_time_window(since, until, timezone)
     errors: list[ProviderError] = []
 
+    has_cursor = cursor not in (None, "")
     if ctx.config.tiktok_browser_stateful and chosen in ("auto", "browser", "opencli"):
         from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
         from omnisift.browser_flow import collect
 
         bridge = await get_opencli_bridge_info(ctx)
-        if bridge.get("bridge_connected") or (cursor and cursor.startswith("os1_")):
+        if (
+            bridge.get("bridge_connected")
+            or (cursor and cursor.startswith("os1_"))
+            or (has_cursor and not ctx.config.tiktok_service_url)
+        ):
             result = await collect(
                 ctx, "search", query, limit=limit, cursor=cursor, max_pages=max_pages
             )
             if (
-                not result.ok
+                not has_cursor
+                and not result.ok
                 and result.error_code == ErrorCode.UNSUPPORTED
                 and chosen == "auto"
-                and not (cursor and cursor.startswith("os1_"))
             ):
                 errors.extend(
                     result.provider_errors
@@ -1085,12 +1090,18 @@ async def fetch_tiktok_comments_by_url(
             error_message="Cần URL TikTok dạng /video/{id} hoặc /photo/{id} để đọc bình luận.",
         )
     target_clean = target.split("#", 1)[0].split("?", 1)[0].strip().rstrip("/") or target
-    if ctx.config.tiktok_browser_stateful and not ctx.config.tiktok_service_url:
+    has_cursor = cursor not in (None, "")
+    has_explicit_api_backend = bool(
+        ctx.config.tiktok_service_url
+        or ctx.config.tiktok_ms_token
+        or ctx.config.tiktok_storage_state_path
+    )
+    if ctx.config.tiktok_browser_stateful and not has_explicit_api_backend:
         from omnisift.adapters.tiktok_browser import get_opencli_bridge_info
         from omnisift.browser_flow import collect
 
         bridge = await get_opencli_bridge_info(ctx)
-        if bridge.get("bridge_connected") or (cursor and cursor.startswith("os1_")):
+        if bridge.get("bridge_connected") or has_cursor:
             stateful_res = await collect(
                 ctx,
                 "comments",
@@ -1104,7 +1115,7 @@ async def fetch_tiktok_comments_by_url(
                 stateful_res.ok
                 or stateful_res.error_code != ErrorCode.UNSUPPORTED
                 or include_replies
-                or (cursor and cursor.startswith("os1_"))
+                or has_cursor
             ):
                 return stateful_res
     if include_replies:

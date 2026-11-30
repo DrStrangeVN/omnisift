@@ -101,7 +101,7 @@ omnisift health
 - `GITHUB_TOKEN` — Optional GitHub token for higher REST rate limits
 
 
-## Stateful TikTok browser and CAPTCHA recovery (0.5.0rc2)
+## Stateful TikTok browser and CAPTCHA recovery (0.5.0rc3)
 
 This preview adds opaque continuation, a persistent item buffer, reply collection and bounded CAPTCHA recovery. Install the `captcha` extra for Playwright/CDP support. Keep OpenCLI Bridge connected to the same Chrome profile, with its loopback CDP endpoint available at `http://127.0.0.1:9227` (override with `OMNISIFT_CAPTCHA_CDP_URL`). The collector and solver attach to that browser.
 
@@ -133,7 +133,7 @@ Default limits: three paid submissions per checkpoint, 120 seconds per recovery,
 Fixture tests and live TikTok proof are recorded separately. Test provider integration with a configured key before treating CAPTCHA recovery as operational. Solving a challenge does not make unavailable comments accessible.
 
 
-### Free local mode (0.5.0rc2)
+### Free local mode (0.5.0rc3)
 
 ```bash
 uv tool install --force --editable '.[captcha-local]'

@@ -1,6 +1,6 @@
 [project]
 name = "omnisift"
-version = "0.5.0rc2"
+version = "0.5.0rc3"
 description = "Zero-login-first multi-platform social & web intelligence scraper (CLI, MCP Server, Crawler, Research, OSINT, FTS5 Archive)"
 readme = "README.md"
 license = { text = "MIT" }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -319,3 +320,199 @@ def test_router_archives_os1_items_without_ttl_caching_and_store_prunes_expired(
         == 0
     )
     assert store.load(store.token(active), "comments", URL, False)["id"] == active["id"]
+
+
+async def test_s1_ingest_search_mixed_403_and_error_classifications(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S1: Mixed HTTP200/status_code=403 with valid items returns degraded items + cursor; empty/auth walls still fail."""
+    from omnisift.adapters import tiktok_browser as tb_mod
+    from omnisift.browser_flow import ingest_search
+    from omnisift.mcp_server import SearchInput, omnisift_search
+
+    page1 = {
+        "status_code": 403,
+        "status_msg": "partial upstream warning",
+        "has_more": True,
+        "cursor": 12,
+        "data": [
+            {
+                "type": 1,
+                "item": {
+                    "id": str(7100 + i),
+                    "desc": f"AI tool {i}",
+                    "createTime": 1796000000 + i,
+                    "author": {"uniqueId": f"u{i}"},
+                },
+            }
+            for i in range(3)
+        ],
+    }
+    page2 = {
+        "status_code": 0,
+        "has_more": False,
+        "cursor": 24,
+        "data": [
+            {
+                "type": 1,
+                "item": {
+                    "id": str(7200 + i),
+                    "desc": f"AI tool p2 {i}",
+                    "createTime": 1796000100 + i,
+                    "author": {"uniqueId": f"v{i}"},
+                },
+            }
+            for i in range(2)
+        ],
+    }
+
+    ctx = AdapterContext(config=OmniConfig(home_dir=tmp_path), http=None)
+    store = CheckpointStore(ctx.config)
+
+    # 1) Empty 403 -> UPSTREAM_UNAVAILABLE (not NO_RESULTS, not fake success)
+    _, s_empty = store.create("search", "AI tools", False)
+    with pytest.raises(FlowError) as err_empty:
+        ingest_search(s_empty, {"status_code": 403, "data": []})
+    assert err_empty.value.code == ErrorCode.UPSTREAM_UNAVAILABLE
+
+    # 2) Explicit auth/captcha envelope even if items present -> AUTH_WALL
+    _, s_auth = store.create("search", "AI tools", False)
+    with pytest.raises(FlowError) as err_auth:
+        ingest_search(s_auth, {**page1, "status_code": 8, "status_msg": "login required"})
+    assert err_auth.value.code == ErrorCode.AUTH_WALL
+
+    _, s_cap = store.create("search", "AI tools", False)
+    with pytest.raises(FlowError) as err_cap:
+        ingest_search(s_cap, {**page1, "status_msg": "Please verify captcha"})
+    assert err_cap.value.code == ErrorCode.AUTH_WALL
+
+    # 3) Clean status_code=0 -> ok, not degraded, no provider_errors
+    monkeypatch.setattr(BrowserFlow, "start", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "command", AsyncMock())
+    monkeypatch.setattr(BrowserFlow, "next_body", AsyncMock(return_value=page2))
+    clean_res = await collect(ctx, "search", "AI tools", limit=5)
+    assert clean_res.ok and clean_res.degraded is False and clean_res.provider_errors == []
+
+    # 4) Full MCP tool path for S1 mixed 403 page 1 -> resume page 2 with distinct IDs
+    monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        tb_mod, "get_opencli_bridge_info", AsyncMock(return_value={"bridge_connected": True})
+    )
+    monkeypatch.setattr(BrowserFlow, "next_body", AsyncMock(side_effect=[page1, page2]))
+    raw_m1 = await omnisift_search(
+        SearchInput(
+            query="AI tools",
+            sources=["tiktok"],
+            backend="browser",
+            limit_per_source=5,
+            max_pages=1,
+            response_format="json",
+            use_cache=False,
+        )
+    )
+    m1 = json.loads(raw_m1)
+    assert m1["ok"] is True
+    assert m1["degraded"] is True
+    assert any("upstream_search_status_code=403" in pe["message"] for pe in m1["provider_errors"])
+    assert len(m1["items"]) == 3
+    assert m1["next_cursor"].startswith("os1_")
+
+    raw_m2 = await omnisift_search(
+        SearchInput(
+            query="AI tools",
+            sources=["tiktok"],
+            backend="browser",
+            cursor=m1["next_cursor"],
+            limit_per_source=5,
+            max_pages=1,
+            response_format="json",
+            use_cache=False,
+        )
+    )
+    m2 = json.loads(raw_m2)
+    ids1 = {it["id"] for it in m1["items"]}
+    ids2 = {it["id"] for it in m2["items"]}
+    assert m2["ok"] is True and len(ids2) == 2 and ids1.isdisjoint(ids2)
+
+
+async def test_s2_invalid_and_numeric_cursors_reject_without_legacy_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S2: Stateful comments & search reject numeric/invalid/expired/mismatched cursors without falling back to legacy."""
+    from omnisift.adapters import tiktok as tt_mod
+    from omnisift.adapters import tiktok_browser as tb_mod
+    from omnisift.mcp_server import CommentsInput, SearchInput, omnisift_comments, omnisift_search
+
+    monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        tb_mod, "get_opencli_bridge_info", AsyncMock(return_value={"bridge_connected": True})
+    )
+    legacy_comments_spy = AsyncMock()
+    legacy_search_spy = AsyncMock()
+    monkeypatch.setattr(tt_mod, "fetch_tiktok_comments", legacy_comments_spy)
+    monkeypatch.setattr(tt_mod, "search_tiktok_opencli", legacy_search_spy)
+
+    # Seed expired & wrong-target/scope valid checkpoints
+    cfg = OmniConfig(home_dir=tmp_path)
+    store = CheckpointStore(cfg)
+    tok_expired, st_exp = store.create("comments", URL, False)
+    st_exp["expires"] = 1.0
+    store.save(st_exp)
+    tok_other_url, _ = store.create("comments", "https://www.tiktok.com/@other/video/999", False)
+    tok_root_only, _ = store.create("comments", URL, False)
+
+    for bad_cur in ("20", "40", "os1_bad", tok_expired, tok_other_url, tok_root_only):
+        raw = await omnisift_comments(
+            CommentsInput(
+                url=URL,
+                limit=2,
+                cursor=bad_cur,
+                include_replies=(bad_cur == tok_root_only),
+                response_format="json",
+                use_cache=False,
+            )
+        )
+        parsed = json.loads(raw)
+        assert parsed["ok"] is False
+        assert parsed["error_code"] == ErrorCode.UNSUPPORTED.value
+        assert parsed["items"] == []
+
+    assert legacy_comments_spy.await_count == 0
+
+    # Same S2 guard for search via MCP & adapter
+    tok_search_other, _ = store.create("search", "other query", False)
+    for bad_s_cur in ("12", "24", "os1_bad", tok_search_other):
+        raw_s = await omnisift_search(
+            SearchInput(
+                query="AI tools",
+                sources=["tiktok"],
+                backend="auto",
+                cursor=bad_s_cur,
+                limit_per_source=5,
+                response_format="json",
+                use_cache=False,
+            )
+        )
+        parsed_s = json.loads(raw_s)
+        assert parsed_s["ok"] is False
+        assert parsed_s["error_code"] == ErrorCode.UNSUPPORTED.value
+        assert parsed_s["items"] == []
+
+    assert legacy_search_spy.await_count == 0
+
+    # Explicit service URL retains its own numeric cursor contract
+    svc_spy = AsyncMock(
+        return_value=tt_mod.ScrapeResult(
+            ok=True,
+            platform=tt_mod.Platform.TIKTOK,
+            query_or_url=URL,
+            strategy_used="tiktok_service",
+            items=[],
+        )
+    )
+    monkeypatch.setattr(tt_mod, "fetch_tiktok_comments", svc_spy)
+    svc_ctx = AdapterContext(
+        config=OmniConfig(home_dir=tmp_path, tiktok_service_url="https://svc.local"), http=None
+    )
+    await tt_mod.fetch_tiktok_comments_by_url(svc_ctx, URL, limit=5, cursor="25")
+    assert svc_spy.await_count == 1

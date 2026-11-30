@@ -3,7 +3,7 @@ name: omnisift
 description: Zero-login-first multi-platform social & web intelligence engine (X, TikTok, Facebook, Reddit, Bluesky, Telegram, YouTube, GitHub, Wikipedia, arXiv, Mastodon, Watchlist, Crawler, OSINT, FTS5 Archive). Use when an agent needs to read social posts, videos, comments, timelines, profiles, feeds, web articles, crawl sites, research topics, or check usernames without logging in.
 ---
 
-# omnisift — Social & Web Intel Skill (`v0.5.0rc2`)
+# omnisift — Social & Web Intel Skill (`v0.5.0rc3`)
 
 Use `omnisift` whenever you need public posts, short videos, comments, timelines, repos, papers, profiles, feeds, search hits, site crawls, structured extraction, or username recon without requiring account login.
 
@@ -66,7 +66,7 @@ uvx --from git+https://github.com/DrStrangeVN/omnisift omnisift search "<query>"
 - `AUTH_WALL` / `SESSION_EXPIRED`: Facebook, private X/TikTok account, or OpenCLI session blocked guest access, or optional session cookie expired. Do **not** retry blindly; pivot to `omnisift search` or `omnisift watchlist run`.
 - `RATE_LIMITED` / `UPSTREAM_UNAVAILABLE`: Circuit-breaker temporarily cools down the failing provider; check `omnisift health` or query offline archive via `omnisift archive-search "<query>"`.
 
-## Stateful Chrome Bridge recovery (0.5.0rc2)
+## Stateful Chrome Bridge recovery (0.5.0rc3)
 
 Install the optional `captcha` extra for the CDP response collector and solver executor. The existing Chrome Bridge browser must expose a loopback CDP endpoint (default `http://127.0.0.1:9227`). Search and comments keep the same tab and buffer across calls using opaque `os1_` continuation tokens; tokens are bound to target and reply scope, expire, and reject numeric cursors. Set `OMNISIFT_TIKTOK_BROWSER_STATEFUL=false` only to explicitly use the legacy adapter.
 

@@ -102,18 +102,63 @@ def ingest_search(state: dict, body: dict) -> None:
         parse_bridge_search_network_body,
     )
 
-    if failure := detect_error_envelope(body):
-        raise FlowError(failure[0], "upstream_search_error")
-    if not isinstance(body.get("data", body.get("item_list", body.get("items"))), list):
+    sc = body.get("status_code", body.get("statusCode", 0))
+    msg = str(body.get("status_msg") or body.get("statusMsg") or body.get("message") or "").strip()
+    failure = detect_error_envelope(body)
+    if failure and (
+        failure[0]
+        in (
+            ErrorCode.AUTH_WALL,
+            ErrorCode.CAPTCHA_REQUIRED,
+            ErrorCode.SESSION_EXPIRED,
+            ErrorCode.RATE_LIMITED,
+        )
+        or any(
+            k in msg.lower()
+            for k in ("auth", "login", "captcha", "verify", "challenge", "blocked", "rate")
+        )
+    ):
+        reason = (
+            f"upstream_search_status_code={sc}"
+            if sc not in (0, 200, None)
+            else "upstream_search_error"
+        )
+        raise FlowError(failure[0], reason)
+
+    raw_list = body.get("data", body.get("item_list", body.get("items")))
+    items: list[IntelItem] = []
+    next_cur: str | None = None
+    code = ErrorCode.NONE
+    if isinstance(raw_list, list):
+        items, next_cur, code, _ = parse_bridge_search_network_body(body, limit=10000)
+
+    if items:
+        for item in items:
+            push(state, item)
+        if sc not in (0, 200, None):
+            diag_code = failure[0].value if failure else ErrorCode.UPSTREAM_UNAVAILABLE.value
+            diag_msg = f"upstream_search_status_code={sc}" + (f":{msg[:120]}" if msg else "")
+            diags = state.setdefault("diagnostics", [])
+            if not any(d.get("message") == diag_msg for d in diags if isinstance(d, dict)):
+                diags.append({"provider": "chrome_bridge", "code": diag_code, "message": diag_msg})
+            state["degraded"] = True
+        if next_cur is not None and next_cur == state["root_cursor"]:
+            raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "cursor_no_progress")
+        state["root_cursor"], state["root_done"] = next_cur, next_cur is None
+        return
+
+    if failure:
+        reason = (
+            f"upstream_search_status_code={sc}"
+            if sc not in (0, 200, None)
+            else "upstream_search_error"
+        )
+        raise FlowError(failure[0], reason)
+    if not isinstance(raw_list, list):
         raise FlowError(ErrorCode.PARSE_ERROR, "search_schema_invalid")
-    items, next_cur, code, _ = parse_bridge_search_network_body(body, limit=10000)
     if code not in (ErrorCode.NONE, ErrorCode.NO_RESULTS):
-        raise FlowError(code, "search_upstream_error")
-    for item in items:
-        push(state, item)
-    if next_cur is not None and next_cur == state["root_cursor"]:
-        raise FlowError(ErrorCode.UPSTREAM_UNAVAILABLE, "cursor_no_progress")
-    state["root_cursor"], state["root_done"] = next_cur, next_cur is None
+        raise FlowError(code, f"search_upstream_error:status_code={sc}")
+    state["root_cursor"], state["root_done"] = None, True
 
 
 class BrowserFlow:
@@ -408,6 +453,47 @@ async def collect(
                 if hit_page_limit
                 else "limit_reached"
             )
+            diags = [d for d in state.get("diagnostics", []) if isinstance(d, dict)]
+            diag_errors = [
+                ProviderError(
+                    provider=str(d.get("provider") or "chrome_bridge"),
+                    code=ErrorCode(str(d.get("code") or ErrorCode.UPSTREAM_UNAVAILABLE.value)),
+                    message=str(d.get("message") or ""),
+                )
+                for d in diags
+            ]
+            combined_errors = [
+                *diag_errors,
+                *(
+                    [ProviderError(provider="chrome_bridge", code=error.code, message=error.reason)]
+                    if error
+                    else []
+                ),
+            ]
+            is_degraded = (error is not None) or bool(state.get("degraded"))
+            progress_payload: dict[str, Any] = {
+                "scope": "roots_and_replies"
+                if include_replies
+                else "roots"
+                if operation == "comments"
+                else "search",
+                "roots_collected": state["roots"],
+                "replies_collected": state["replies"],
+                "roots_complete": state["root_done"],
+                "threads_pending": pending,
+                "buffered": len(state["buffer"]),
+                "stop_reason": stop_reason,
+                "captcha_attempts": state["captcha_attempts"],
+                "captcha_paid_submissions": state.get("captcha_paid_submissions", 0),
+                "captcha_verified": state["captcha_verified"],
+                "data_resumed_after_captcha": state["captcha_verified"] > 0
+                and len(state["seen"]) > state.get("captcha_verified_at_seen", len(state["seen"])),
+                "retry_after": state["retry_after"],
+            }
+            if diags:
+                progress_payload["upstream_diagnostics"] = [
+                    str(d.get("message") or "") for d in diags if d.get("message")
+                ]
             result = ScrapeResult(
                 ok=bool(items),
                 platform=Platform.TIKTOK,
@@ -416,35 +502,12 @@ async def collect(
                 error_code=ErrorCode.NONE if items else code,
                 error_message=error.reason if error else None,
                 incomplete=not complete,
-                degraded=error is not None,
+                degraded=is_degraded,
                 coverage="direct" if operation == "comments" else "global",
                 strategy_used="browser_network",
                 next_cursor=resume,
-                provider_errors=[
-                    ProviderError(provider="chrome_bridge", code=error.code, message=error.reason)
-                ]
-                if error
-                else [],
-                progress={
-                    "scope": "roots_and_replies"
-                    if include_replies
-                    else "roots"
-                    if operation == "comments"
-                    else "search",
-                    "roots_collected": state["roots"],
-                    "replies_collected": state["replies"],
-                    "roots_complete": state["root_done"],
-                    "threads_pending": pending,
-                    "buffered": len(state["buffer"]),
-                    "stop_reason": stop_reason,
-                    "captcha_attempts": state["captcha_attempts"],
-                    "captcha_paid_submissions": state.get("captcha_paid_submissions", 0),
-                    "captcha_verified": state["captcha_verified"],
-                    "data_resumed_after_captcha": state["captcha_verified"] > 0
-                    and len(state["seen"])
-                    > state.get("captcha_verified_at_seen", len(state["seen"])),
-                    "retry_after": state["retry_after"],
-                },
+                provider_errors=combined_errors,
+                progress=progress_payload,
             )
             state["responses"][str(revision)] = {
                 "limit": limit,
