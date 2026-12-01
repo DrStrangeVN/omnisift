@@ -5,29 +5,29 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from omnisift.adapters.base import AdapterContext
-from omnisift.adapters.bluesky import parse_bsky_post
-from omnisift.adapters.crawler import crawl_site, map_site, parse_sitemap_locs
-from omnisift.adapters.facebook import is_fb_auth_wall, parse_facebook_html, to_mbasic_url
-from omnisift.adapters.github import parse_github_issue_payload, parse_github_repo_payload
-from omnisift.adapters.knowledge import parse_arxiv_atom, parse_wikipedia_opensearch
-from omnisift.adapters.reddit import parse_reddit_listing
-from omnisift.adapters.rss import parse_rss_xml
-from omnisift.adapters.telegram import parse_telegram_channel_html
-from omnisift.adapters.web import (
+from super_crawl.adapters.base import AdapterContext
+from super_crawl.adapters.bluesky import parse_bsky_post
+from super_crawl.adapters.crawler import crawl_site, map_site, parse_sitemap_locs
+from super_crawl.adapters.facebook import is_fb_auth_wall, parse_facebook_html, to_mbasic_url
+from super_crawl.adapters.github import parse_github_issue_payload, parse_github_repo_payload
+from super_crawl.adapters.knowledge import parse_arxiv_atom, parse_wikipedia_opensearch
+from super_crawl.adapters.reddit import parse_reddit_listing
+from super_crawl.adapters.rss import parse_rss_xml
+from super_crawl.adapters.telegram import parse_telegram_channel_html
+from super_crawl.adapters.web import (
     extract_web_markdown,
     fetch_web_url,
     parse_jina_response,
     parse_structured_html,
 )
-from omnisift.adapters.x_twitter import (
+from super_crawl.adapters.x_twitter import (
     parse_fxtwitter_tweet,
     parse_nitter_rss,
     parse_syndication_html,
 )
-from omnisift.adapters.youtube import extract_youtube_video_id
-from omnisift.config import OmniConfig
-from omnisift.http_client import HttpResponse
+from super_crawl.adapters.youtube import extract_youtube_video_id
+from super_crawl.config import OmniConfig
+from super_crawl.http_client import HttpResponse
 
 
 @dataclass
@@ -322,7 +322,7 @@ def test_github_and_knowledge_parsers() -> None:
 
 
 async def test_google_news_decode_and_locale_detection() -> None:
-    from omnisift.adapters.gnews import (
+    from super_crawl.adapters.gnews import (
         decode_google_news_url,
         has_vietnamese_chars,
         is_google_news_article_url,

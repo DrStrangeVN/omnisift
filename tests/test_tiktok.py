@@ -12,32 +12,32 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from omnisift.adapters.base import AdapterContext
-from omnisift.adapters.search import multi_search
-from omnisift.adapters.tiktok import (
+from super_crawl.adapters.base import AdapterContext
+from super_crawl.adapters.search import multi_search
+from super_crawl.adapters.tiktok import (
     fetch_tiktok_comments_by_url,
     fetch_tiktok_url,
     is_tiktok_url,
     resolve_tiktok_shortlink,
     search_tiktok,
 )
-from omnisift.adapters.tiktok_api import fetch_tiktok_comments, normalize_tiktok_comment
-from omnisift.adapters.tiktok_browser import (
+from super_crawl.adapters.tiktok_api import fetch_tiktok_comments, normalize_tiktok_comment
+from super_crawl.adapters.tiktok_browser import (
     _run_opencli,
     parse_opencli_search_json,
     search_tiktok_opencli,
 )
-from omnisift.adapters.tiktok_ytdlp import (
+from super_crawl.adapters.tiktok_ytdlp import (
     fetch_tiktok_profile_ytdlp,
     fetch_tiktok_video_ytdlp,
     normalize_ytdlp_tiktok_entry,
 )
-from omnisift.cache import CacheStore, canonicalize_archive_url
-from omnisift.config import OmniConfig
-from omnisift.exporters import render_items
-from omnisift.http_client import HttpResponse
-from omnisift.mcp_server import CommentsInput, ProfileInput, SearchInput, mcp
-from omnisift.models import (
+from super_crawl.cache import CacheStore, canonicalize_archive_url
+from super_crawl.config import OmniConfig
+from super_crawl.exporters import render_items
+from super_crawl.http_client import HttpResponse
+from super_crawl.mcp_server import CommentsInput, ProfileInput, SearchInput, mcp
+from super_crawl.models import (
     AuthorInfo,
     ErrorCode,
     IntelItem,
@@ -47,8 +47,8 @@ from omnisift.models import (
     ProviderError,
     ScrapeResult,
 )
-from omnisift.router import OmniClient, detect_platform
-from omnisift.timefilter import filter_items_by_window, resolve_time_window
+from super_crawl.router import OmniClient, detect_platform
+from super_crawl.timefilter import filter_items_by_window, resolve_time_window
 
 
 class _FakeHttp:
@@ -138,7 +138,7 @@ async def test_tt04_mcp_schema_supports_tiktok_cursor_and_comments() -> None:
     c = CommentsInput(url="https://www.tiktok.com/@tiktok/video/7710348513128828191", limit=15)
     assert c.limit == 15
     tools = await mcp.list_tools()
-    assert "omnisift_comments" in {t.name for t in tools}
+    assert "super_crawl_comments" in {t.name for t in tools}
 
 
 async def test_tt05_all_fanout_dedup_and_preserves_tiktok_error(
@@ -177,18 +177,18 @@ async def test_tt05_all_fanout_dedup_and_preserves_tiktok_error(
             ok=False, platform=Platform.FACEBOOK, query_or_url="ai", error_code=ErrorCode.NO_RESULTS
         )
 
-    monkeypatch.setattr("omnisift.adapters.tiktok.search_tiktok", fake_tiktok_search)
-    monkeypatch.setattr("omnisift.adapters.x_twitter.search_x", ok_x)
-    monkeypatch.setattr("omnisift.adapters.facebook.search_facebook", ok_fb)
-    monkeypatch.setattr("omnisift.adapters.reddit.search_reddit", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.bluesky.search_bluesky", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.knowledge.search_wikipedia", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.knowledge.search_arxiv", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.search.google_news_search", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.search.hackernews_search", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.search.github_search", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.search.searxng_search", empty_ok)
-    monkeypatch.setattr("omnisift.adapters.search.ddg_search", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.tiktok.search_tiktok", fake_tiktok_search)
+    monkeypatch.setattr("super_crawl.adapters.x_twitter.search_x", ok_x)
+    monkeypatch.setattr("super_crawl.adapters.facebook.search_facebook", ok_fb)
+    monkeypatch.setattr("super_crawl.adapters.reddit.search_reddit", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.bluesky.search_bluesky", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.knowledge.search_wikipedia", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.knowledge.search_arxiv", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.search.google_news_search", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.search.hackernews_search", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.search.github_search", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.search.searxng_search", empty_ok)
+    monkeypatch.setattr("super_crawl.adapters.search.ddg_search", empty_ok)
 
     res = await multi_search(ctx, "ai", sources=["all", "tiktok", "web"], limit_per_source=5)
     assert tt_calls["n"] == 1
@@ -388,7 +388,7 @@ async def test_tt13_photo_album_unsupported_when_no_images_and_ok_with_images(
             None,
         )
 
-    monkeypatch.setattr("omnisift.adapters.tiktok_ytdlp._run_ytdlp_json", no_img)
+    monkeypatch.setattr("super_crawl.adapters.tiktok_ytdlp._run_ytdlp_json", no_img)
     res_no = await fetch_tiktok_video_ytdlp(
         ctx, "https://www.tiktok.com/@alice/photo/7710348513128828222", kind_hint="photo"
     )
@@ -408,7 +408,7 @@ async def test_tt13_photo_album_unsupported_when_no_images_and_ok_with_images(
             None,
         )
 
-    monkeypatch.setattr("omnisift.adapters.tiktok_ytdlp._run_ytdlp_json", with_imgs)
+    monkeypatch.setattr("super_crawl.adapters.tiktok_ytdlp._run_ytdlp_json", with_imgs)
     res_ok = await fetch_tiktok_video_ytdlp(
         ctx, "https://www.tiktok.com/@alice/photo/7710348513128828222", kind_hint="photo"
     )
@@ -468,7 +468,7 @@ async def test_tt14_search_two_page_dedup_partial_incomplete_and_429_circuit_bre
     )
     # Disable opencli & web fallback interference
     monkeypatch.setattr(
-        "omnisift.adapters.tiktok.search_tiktok_opencli",
+        "super_crawl.adapters.tiktok.search_tiktok_opencli",
         AsyncMock(
             return_value=ScrapeResult(
                 ok=False,
@@ -511,7 +511,7 @@ async def test_tt15_search_enriches_truncated_opencli_caption(
         strategy_used="yt_dlp_tiktok",
     )
     monkeypatch.setattr(
-        "omnisift.adapters.tiktok.search_tiktok_opencli",
+        "super_crawl.adapters.tiktok.search_tiktok_opencli",
         AsyncMock(
             return_value=ScrapeResult(
                 ok=True,
@@ -523,7 +523,7 @@ async def test_tt15_search_enriches_truncated_opencli_caption(
         ),
     )
     monkeypatch.setattr(
-        "omnisift.adapters.tiktok.fetch_tiktok_video_ytdlp",
+        "super_crawl.adapters.tiktok.fetch_tiktok_video_ytdlp",
         AsyncMock(
             return_value=ScrapeResult(
                 ok=True,
@@ -684,7 +684,7 @@ async def test_tt19_secrets_never_leak_and_profile_author_mismatch(
 
     from typer.testing import CliRunner
 
-    from omnisift.cli import app
+    from super_crawl.cli import app
 
     cli_res = CliRunner().invoke(app, ["doctor"])
     assert cli_res.exit_code == 0
@@ -705,7 +705,7 @@ async def test_tt19_secrets_never_leak_and_profile_author_mismatch(
             None,
         )
 
-    monkeypatch.setattr("omnisift.adapters.tiktok_ytdlp._run_ytdlp_json", wrong_author)
+    monkeypatch.setattr("super_crawl.adapters.tiktok_ytdlp._run_ytdlp_json", wrong_author)
     ctx = _make_ctx(tmp_path)
     prof = await fetch_tiktok_profile_ytdlp(ctx, "targetuser", limit=5)
     assert prof.ok is False
@@ -762,7 +762,7 @@ async def test_tt21_cache_key_isolation_in_client_search(
             ],
         )
 
-    monkeypatch.setattr("omnisift.router.multi_search", fake_multi)
+    monkeypatch.setattr("super_crawl.router.multi_search", fake_multi)
     r1 = await client.search("ai", sources=["tiktok"], cursor=None)
     r2 = await client.search("ai", sources=["tiktok"], cursor="c2")
     assert r1.items[0].text == "p1"
@@ -872,7 +872,7 @@ def test_v041_opencli_plays_maps_to_views_and_100char_caption_flagged() -> None:
 async def test_v041_backend_precedence_and_explicit_service_fetch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from omnisift.adapters import tiktok
+    from super_crawl.adapters import tiktok
 
     ctx_web = _make_ctx(tmp_path, tiktok_search_backend="web")
     browser = AsyncMock(
@@ -884,9 +884,11 @@ async def test_v041_backend_precedence_and_explicit_service_fetch(
         )
     )
     monkeypatch.setattr(tiktok, "search_tiktok_opencli", browser)
-    monkeypatch.setattr("omnisift.adapters.search.ddg_search", AsyncMock(return_value=[]))
-    monkeypatch.setattr("omnisift.adapters.search.searxng_search", AsyncMock(return_value=[]))
-    monkeypatch.setattr("omnisift.adapters.gnews.google_news_rss_query", AsyncMock(return_value=[]))
+    monkeypatch.setattr("super_crawl.adapters.search.ddg_search", AsyncMock(return_value=[]))
+    monkeypatch.setattr("super_crawl.adapters.search.searxng_search", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        "super_crawl.adapters.gnews.google_news_rss_query", AsyncMock(return_value=[])
+    )
     await search_tiktok(ctx_web, "AI tools")
     assert browser.await_count == 0
 
@@ -917,7 +919,7 @@ async def test_v041_storage_state_cursor_and_timeout_for_comments(
 ) -> None:
     from types import SimpleNamespace
 
-    from omnisift.adapters import tiktok_api
+    from super_crawl.adapters import tiktok_api
 
     captured: dict[str, Any] = {}
 
@@ -1017,7 +1019,7 @@ async def test_v041_http200_error_envelope_shortlink_t_and_no_cursor_flag(
 async def test_v041_gnews_rss_decode_relevance_and_partial_reference(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from omnisift.adapters import tiktok
+    from super_crawl.adapters import tiktok
 
     gnews_hits = [
         IntelItem(
@@ -1078,9 +1080,9 @@ async def test_v041_gnews_rss_decode_relevance_and_partial_reference(
         )
 
     monkeypatch.setattr(
-        "omnisift.adapters.gnews.google_news_rss_query", AsyncMock(return_value=gnews_hits)
+        "super_crawl.adapters.gnews.google_news_rss_query", AsyncMock(return_value=gnews_hits)
     )
-    monkeypatch.setattr("omnisift.adapters.gnews.decode_google_news_url", fake_decode)
+    monkeypatch.setattr("super_crawl.adapters.gnews.decode_google_news_url", fake_decode)
     monkeypatch.setattr(tiktok, "fetch_tiktok_video_ytdlp", fake_ytdlp)
 
     ctx = _make_ctx(tmp_path, tiktok_search_backend="web")
@@ -1174,7 +1176,7 @@ async def test_v042_gnews_http429_reports_rate_limited_not_no_results(tmp_path: 
 async def test_v043_opencli_stdout_json_error_preserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from omnisift.adapters.tiktok_browser import _run_opencli
+    from super_crawl.adapters.tiktok_browser import _run_opencli
 
     monkeypatch.setattr("shutil.which", lambda _: "/usr/local/bin/opencli")
 
@@ -1207,7 +1209,7 @@ async def test_v043_opencli_stdout_json_error_preserved(
 
 
 def test_v043_bridge_search_network_status403_and_dom_fallback() -> None:
-    from omnisift.adapters.tiktok_browser import (
+    from super_crawl.adapters.tiktok_browser import (
         parse_bridge_search_dom_rows,
         parse_bridge_search_network_body,
     )
@@ -1259,7 +1261,7 @@ def test_v043_bridge_search_network_status403_and_dom_fallback() -> None:
 
 
 def test_v043_bridge_comments_network_0_replies_cursor_auth_and_dom() -> None:
-    from omnisift.adapters.tiktok_api import (
+    from super_crawl.adapters.tiktok_api import (
         parse_bridge_comments_dom_rows,
         parse_bridge_comments_network_body,
     )
@@ -1327,7 +1329,7 @@ async def test_v043_tiktokapi_auth_wall_falls_back_to_chrome_bridge(
 ) -> None:
     from types import SimpleNamespace
 
-    from omnisift.adapters import tiktok_api
+    from super_crawl.adapters import tiktok_api
 
     class FailingApi:
         async def __aenter__(self) -> FailingApi:
@@ -1378,8 +1380,8 @@ async def test_v043_tiktokapi_auth_wall_falls_back_to_chrome_bridge(
 async def test_v043_muse_config_and_status_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     from typer.testing import CliRunner
 
-    from omnisift.cli import app
-    from omnisift.mcp_server import omnisift_status
+    from super_crawl.cli import app
+    from super_crawl.mcp_server import super_crawl_status
 
     cfg_res = CliRunner().invoke(app, ["mcp-config", "--client", "muse"])
     assert cfg_res.exit_code == 0
@@ -1389,7 +1391,7 @@ async def test_v043_muse_config_and_status_fields(monkeypatch: pytest.MonkeyPatc
     assert "muse_online_streamable_http" in parsed_cfg
 
     monkeypatch.setattr(
-        "omnisift.adapters.tiktok_browser.get_opencli_bridge_info",
+        "super_crawl.adapters.tiktok_browser.get_opencli_bridge_info",
         AsyncMock(
             return_value={
                 "installed": True,
@@ -1401,8 +1403,9 @@ async def test_v043_muse_config_and_status_fields(monkeypatch: pytest.MonkeyPatc
             }
         ),
     )
-    status_json = json.loads(await omnisift_status())
-    assert status_json["version"] == "0.6.1"
+    status_json = json.loads(await super_crawl_status())
+    assert status_json["name"] == "super-crawl"
+    assert status_json["version"] == "0.7.0"
     assert status_json["tools_count"] == 16
     assert status_json["mode"] == "local-bridge"
     assert status_json["tiktok"]["opencli_bridge_connected"] is True
@@ -1413,7 +1416,7 @@ async def test_search_tiktok_preserves_browser_network_strategy_and_opencli_erro
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When OpenCLI fails with PARSE_ERROR and Bridge returns browser_network, preserve both."""
-    from omnisift.adapters import tiktok as tt_mod
+    from super_crawl.adapters import tiktok as tt_mod
 
     fallback_item = IntelItem(
         platform=Platform.TIKTOK,
@@ -1483,7 +1486,7 @@ async def test_v043_bridge_empty_http200_and_slider_captcha_returns_auth_wall(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """HTTP 200 with body=None and puzzle slider DOM must classify as AUTH_WALL, not PARSE_ERROR."""
-    from omnisift.adapters import tiktok_api as tt_api_mod
+    from super_crawl.adapters import tiktok_api as tt_api_mod
 
     monkeypatch.setattr(
         tt_api_mod,
@@ -1552,7 +1555,7 @@ async def test_v043_bridge_empty_http200_and_slider_captcha_returns_auth_wall(
 
 def test_v044_comment_url_uses_video_owner_not_commenter_handle() -> None:
     """Comment item URL must point to canonical video URL #comment-<cid>, keeping commenter in author."""
-    from omnisift.adapters.tiktok_api import (
+    from super_crawl.adapters.tiktok_api import (
         parse_bridge_comments_dom_rows,
         parse_bridge_comments_network_body,
     )

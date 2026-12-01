@@ -949,74 +949,6 @@ wheels = [
 ]
 
 [[package]]
-name = "omnisift"
-version = "0.6.1"
-source = { editable = "." }
-dependencies = [
-    { name = "beautifulsoup4" },
-    { name = "curl-cffi" },
-    { name = "ddgs" },
-    { name = "feedparser" },
-    { name = "httpx" },
-    { name = "lxml" },
-    { name = "mcp" },
-    { name = "pydantic" },
-    { name = "rich" },
-    { name = "trafilatura" },
-    { name = "typer" },
-    { name = "youtube-transcript-api" },
-]
-
-[package.optional-dependencies]
-captcha = [
-    { name = "playwright" },
-]
-captcha-local = [
-    { name = "ddddocr" },
-    { name = "playwright" },
-]
-tiktok-api = [
-    { name = "tiktokapi" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "beautifulsoup4", specifier = ">=4.15.0" },
-    { name = "curl-cffi", specifier = ">=0.17.0" },
-    { name = "ddddocr", marker = "extra == 'captcha-local'", specifier = ">=1.6.1,<1.7" },
-    { name = "ddgs", specifier = ">=9.16.1" },
-    { name = "feedparser", specifier = ">=6.0.14" },
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "lxml", specifier = ">=6.2.1" },
-    { name = "mcp", specifier = ">=2.3.0" },
-    { name = "playwright", marker = "extra == 'captcha'", specifier = ">=1.65.2" },
-    { name = "playwright", marker = "extra == 'captcha-local'", specifier = ">=1.65.2" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "rich", specifier = ">=15.0.0" },
-    { name = "tiktokapi", marker = "extra == 'tiktok-api'", specifier = ">=7.3.6" },
-    { name = "trafilatura", specifier = ">=2.4.0" },
-    { name = "typer", specifier = ">=0.29.3" },
-    { name = "youtube-transcript-api", specifier = ">=1.2.5" },
-]
-provides-extras = ["tiktok-api", "captcha", "captcha-local"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
-    { name = "ty", specifier = ">=0.0.113" },
-]
-
-[[package]]
 name = "onnxruntime"
 version = "1.32.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1824,6 +1756,74 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
+name = "super-crawl"
+version = "0.7.0"
+source = { editable = "." }
+dependencies = [
+    { name = "beautifulsoup4" },
+    { name = "curl-cffi" },
+    { name = "ddgs" },
+    { name = "feedparser" },
+    { name = "httpx" },
+    { name = "lxml" },
+    { name = "mcp" },
+    { name = "pydantic" },
+    { name = "rich" },
+    { name = "trafilatura" },
+    { name = "typer" },
+    { name = "youtube-transcript-api" },
+]
+
+[package.optional-dependencies]
+captcha = [
+    { name = "playwright" },
+]
+captcha-local = [
+    { name = "ddddocr" },
+    { name = "playwright" },
+]
+tiktok-api = [
+    { name = "tiktokapi" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "beautifulsoup4", specifier = ">=4.15.0" },
+    { name = "curl-cffi", specifier = ">=0.17.0" },
+    { name = "ddddocr", marker = "extra == 'captcha-local'", specifier = ">=1.6.1,<1.7" },
+    { name = "ddgs", specifier = ">=9.16.1" },
+    { name = "feedparser", specifier = ">=6.0.14" },
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "lxml", specifier = ">=6.2.1" },
+    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "playwright", marker = "extra == 'captcha'", specifier = ">=1.65.2" },
+    { name = "playwright", marker = "extra == 'captcha-local'", specifier = ">=1.65.2" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "rich", specifier = ">=15.0.0" },
+    { name = "tiktokapi", marker = "extra == 'tiktok-api'", specifier = ">=7.3.6" },
+    { name = "trafilatura", specifier = ">=2.4.0" },
+    { name = "typer", specifier = ">=0.29.3" },
+    { name = "youtube-transcript-api", specifier = ">=1.2.5" },
+]
+provides-extras = ["tiktok-api", "captcha", "captcha-local"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "ty", specifier = ">=0.0.113" },
 ]
 
 [[package]]

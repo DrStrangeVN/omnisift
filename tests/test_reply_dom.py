@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock
 import pytest
 import pytest_asyncio
 
-from omnisift.adapters.base import AdapterContext
-from omnisift.browser_flow import BrowserFlow, FlowError
-from omnisift.captcha.store import CheckpointStore
-from omnisift.config import OmniConfig
+from super_crawl.adapters.base import AdapterContext
+from super_crawl.browser_flow import BrowserFlow, FlowError
+from super_crawl.captcha.store import CheckpointStore
+from super_crawl.config import OmniConfig
 
 
 @pytest_asyncio.fixture

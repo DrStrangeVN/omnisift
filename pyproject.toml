@@ -1,6 +1,6 @@
 [project]
-name = "omnisift"
-version = "0.6.1"
+name = "super-crawl"
+version = "0.7.0"
 description = "Zero-login-first multi-platform social & web intelligence scraper (CLI, MCP Server, Crawler, Research, OSINT, FTS5 Archive)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -25,13 +25,15 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/DrStrangeVN/omnisift"
-Repository = "https://github.com/DrStrangeVN/omnisift"
-Issues = "https://github.com/DrStrangeVN/omnisift/issues"
+Homepage = "https://github.com/DrStrangeVN/super-crawl"
+Repository = "https://github.com/DrStrangeVN/super-crawl"
+Issues = "https://github.com/DrStrangeVN/super-crawl/issues"
 
 [project.scripts]
-omnisift = "omnisift.cli:app"
-omnisift-mcp = "omnisift.mcp_server:main"
+super-crawl = "super_crawl.cli:app"
+super-crawl-mcp = "super_crawl.mcp_server:main"
+omnisift = "super_crawl.cli:app"
+omnisift-mcp = "super_crawl.mcp_server:main"
 
 [build-system]
 requires = ["uv_build>=0.9.17,<0.10.0"]

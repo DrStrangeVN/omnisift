@@ -7,28 +7,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from omnisift.adapters.base import AdapterContext
-from omnisift.adapters.bilibili import (
+from super_crawl.adapters.base import AdapterContext
+from super_crawl.adapters.bilibili import (
     fetch_bilibili_url,
     parse_bilibili_popular_json,
     search_bilibili,
 )
-from omnisift.adapters.crawler import map_site, parse_llms_txt_urls
-from omnisift.adapters.instagram import fetch_instagram_url, parse_instagram_embed_html
-from omnisift.adapters.linkedin import (
+from super_crawl.adapters.crawler import map_site, parse_llms_txt_urls
+from super_crawl.adapters.instagram import fetch_instagram_url, parse_instagram_embed_html
+from super_crawl.adapters.linkedin import (
     fetch_linkedin_url,
     parse_linkedin_guest_jobs_html,
     parse_linkedin_json_ld,
 )
-from omnisift.adapters.newsletters import (
+from super_crawl.adapters.newsletters import (
     fetch_medium_url,
     fetch_substack_url,
     parse_substack_archive_json,
     parse_substack_post_json,
 )
-from omnisift.adapters.osint import DEFAULT_PROBES, check_username_osint
-from omnisift.adapters.search import multi_search
-from omnisift.adapters.tech_community import (
+from super_crawl.adapters.osint import DEFAULT_PROBES, check_username_osint
+from super_crawl.adapters.search import multi_search
+from super_crawl.adapters.tech_community import (
     fetch_huggingface_url,
     fetch_lemmy_url,
     fetch_lobsters_url,
@@ -51,23 +51,23 @@ from omnisift.adapters.tech_community import (
     search_podcasts,
     search_stackoverflow,
 )
-from omnisift.adapters.threads import (
+from super_crawl.adapters.threads import (
     fetch_threads_url,
     parse_threads_embedded_json,
     search_threads,
 )
-from omnisift.adapters.web import fetch_via_wayback, fetch_web_url
-from omnisift.config import OmniConfig
-from omnisift.http_client import HttpResponse
-from omnisift.mcp_server import (
+from super_crawl.adapters.web import fetch_via_wayback, fetch_web_url
+from super_crawl.config import OmniConfig, load_config
+from super_crawl.http_client import HttpResponse
+from super_crawl.mcp_server import (
     ProfileInput,
     ResearchInput,
     SearchInput,
     WatchlistManageInput,
-    omnisift_status,
+    super_crawl_status,
 )
-from omnisift.models import ErrorCode, IntelItem, Platform
-from omnisift.router import OmniClient, detect_platform
+from super_crawl.models import ErrorCode, IntelItem, Platform
+from super_crawl.router import OmniClient, detect_platform
 
 
 @dataclass
@@ -196,7 +196,7 @@ async def test_threads_search_hydrates_top_posts(tmp_path: Path, monkeypatch: An
             )
         ]
 
-    monkeypatch.setattr("omnisift.adapters.search.ddg_search", fake_ddg)
+    monkeypatch.setattr("super_crawl.adapters.search.ddg_search", fake_ddg)
     res = await search_threads(ctx, "ai tools", limit=3)
     assert res.ok is True
     assert res.items[0].text == "Hydrated Threads post body"
@@ -248,7 +248,7 @@ async def test_instagram_embed_ytdlp_and_authwall(tmp_path: Path, monkeypatch: A
             strategy_used="instagram_ytdlp",
         )
 
-    monkeypatch.setattr("omnisift.adapters.instagram._fetch_instagram_ytdlp", fake_ytdlp)
+    monkeypatch.setattr("super_crawl.adapters.instagram._fetch_instagram_ytdlp", fake_ytdlp)
     yt_res = await fetch_instagram_url(ctx_yt, "https://www.instagram.com/reel/Creel1/")
     assert yt_res.ok is True and yt_res.strategy_used == "yt_dlp_instagram"
 
@@ -256,7 +256,7 @@ async def test_instagram_embed_ytdlp_and_authwall(tmp_path: Path, monkeypatch: A
     async def no_ytdlp(_ctx: AdapterContext, _url: str) -> IntelItem | None:
         return None
 
-    monkeypatch.setattr("omnisift.adapters.instagram._fetch_instagram_ytdlp", no_ytdlp)
+    monkeypatch.setattr("super_crawl.adapters.instagram._fetch_instagram_ytdlp", no_ytdlp)
     blocked = await fetch_instagram_url(ctx_yt, "https://www.instagram.com/p/Private1/")
     assert blocked.ok is False and blocked.error_code == ErrorCode.AUTH_WALL
 
@@ -410,7 +410,7 @@ async def test_bilibili_parsers_fetch_and_search(tmp_path: Path, monkeypatch: An
             )
         ]
 
-    monkeypatch.setattr("omnisift.adapters.search.ddg_search", fake_ddg)
+    monkeypatch.setattr("super_crawl.adapters.search.ddg_search", fake_ddg)
     srch = await search_bilibili(ctx, "demo", limit=3)
     assert srch.ok is True and srch.items[0].platform == Platform.BILIBILI
 
@@ -812,12 +812,13 @@ async def test_router_profile_search_and_mcp_v060_contracts(
     w_in = WatchlistManageInput(action="add", name="ai", platform="devto", target="ben")
     assert w_in.platform == "devto"
 
-    # Check status tool reports v0.6.0
-    status = json.loads(await omnisift_status())
-    assert status["version"] == "0.6.1"
+    # Check status tool reports v0.7.0 / super-crawl
+    status = json.loads(await super_crawl_status())
+    assert status["name"] == "super-crawl"
+    assert status["version"] == "0.7.0"
 
     # Check OmniClient.profile routes new v0.6.0 platforms cleanly
-    monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
+    monkeypatch.setenv("SUPER_CRAWL_HOME", str(tmp_path))
     client = OmniClient(OmniConfig(home_dir=tmp_path))
     routes = {
         "https://dev.to/api/articles": HttpResponse(
@@ -843,7 +844,7 @@ async def test_router_profile_search_and_mcp_v060_contracts(
 
     # Check multi_search routes new sources cleanly
     async def ok_hf(_ctx: AdapterContext, q: str, limit: int = 8) -> Any:
-        from omnisift.models import ScrapeResult
+        from super_crawl.models import ScrapeResult
 
         return ScrapeResult(
             ok=True,
@@ -856,6 +857,24 @@ async def test_router_profile_search_and_mcp_v060_contracts(
             ],
         )
 
-    monkeypatch.setattr("omnisift.adapters.tech_community.search_huggingface", ok_hf)
+    monkeypatch.setattr("super_crawl.adapters.tech_community.search_huggingface", ok_hf)
     ms_res = await multi_search(client.ctx, "agents", sources=["huggingface"], limit_per_source=3)
     assert ms_res.ok is True and ms_res.items[0].platform == Platform.HUGGINGFACE
+
+
+def test_config_super_crawl_env_precedence_and_legacy_fallback(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    legacy_home = tmp_path / "legacy"
+    new_home = tmp_path / "new"
+    monkeypatch.setenv("OMNISIFT_HOME", str(legacy_home))
+    monkeypatch.setenv("OMNISIFT_PROXY", "http://legacy:8080")
+    cfg_legacy = load_config()
+    assert cfg_legacy.home_dir == legacy_home
+    assert cfg_legacy.proxy_url == "http://legacy:8080"
+
+    monkeypatch.setenv("SUPER_CRAWL_HOME", str(new_home))
+    monkeypatch.setenv("SUPER_CRAWL_PROXY", "http://new:8080")
+    cfg_new = load_config()
+    assert cfg_new.home_dir == new_home
+    assert cfg_new.proxy_url == "http://new:8080"

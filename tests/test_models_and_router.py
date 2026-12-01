@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from omnisift.cache import CacheStore
-from omnisift.exporters import render_items, write_output
-from omnisift.models import AuthorInfo, IntelItem, OutputFormat, Platform, ScrapeResult
-from omnisift.router import detect_platform
+from super_crawl.cache import CacheStore
+from super_crawl.exporters import render_items, write_output
+from super_crawl.models import AuthorInfo, IntelItem, OutputFormat, Platform, ScrapeResult
+from super_crawl.router import detect_platform
 
 
 def test_detect_platform_urls() -> None:
@@ -31,7 +31,7 @@ def test_detect_platform_urls() -> None:
 
 
 def test_http_client_proxy_and_no_proxy_resolution(monkeypatch: object) -> None:
-    from omnisift.http_client import StealthHttpClient
+    from super_crawl.http_client import StealthHttpClient
 
     monkeypatch.setenv("HTTPS_PROXY", "http://egress.internal:8080")  # type: ignore[attr-defined]
     monkeypatch.setenv("NO_PROXY", "*")  # type: ignore[attr-defined]
@@ -143,8 +143,8 @@ def test_scrape_result_markdown_renders_errors() -> None:
 
 
 async def test_fetch_batch_and_research_orchestration(tmp_path: Path, monkeypatch: object) -> None:
-    from omnisift.config import OmniConfig
-    from omnisift.router import OmniClient
+    from super_crawl.config import OmniConfig
+    from super_crawl.router import OmniClient
 
     client = OmniClient(OmniConfig(home_dir=tmp_path))
 

@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from omnisift.adapters.base import AdapterContext
-from omnisift.adapters.search import multi_search
-from omnisift.adapters.x_session import (
+from super_crawl.adapters.base import AdapterContext
+from super_crawl.adapters.search import multi_search
+from super_crawl.adapters.x_session import (
     parse_twitter_cli_json,
     search_x_official_api,
     search_x_twitter_cli,
 )
-from omnisift.adapters.x_twitter import (
+from super_crawl.adapters.x_twitter import (
     STATUS_RE,
     fetch_x_profile,
     fetch_x_status,
@@ -23,12 +23,12 @@ from omnisift.adapters.x_twitter import (
     parse_twitter_oembed,
     syndication_token,
 )
-from omnisift.cache import CacheStore
-from omnisift.config import OmniConfig
-from omnisift.http_client import HttpResponse
-from omnisift.models import ErrorCode, IntelItem, Platform, ProviderError, ScrapeResult
-from omnisift.router import OmniClient
-from omnisift.timefilter import (
+from super_crawl.cache import CacheStore
+from super_crawl.config import OmniConfig
+from super_crawl.http_client import HttpResponse
+from super_crawl.models import ErrorCode, IntelItem, Platform, ProviderError, ScrapeResult
+from super_crawl.router import OmniClient
+from super_crawl.timefilter import (
     filter_items_by_window,
     parse_item_timestamp,
     resolve_time_window,
@@ -323,8 +323,8 @@ async def test_multi_search_preserves_provider_errors_and_watchlist_run(
             )
         ]
 
-    monkeypatch.setattr("omnisift.adapters.x_twitter.search_x", fake_search_x)  # type: ignore[attr-defined]
-    monkeypatch.setattr("omnisift.adapters.search.hackernews_search", fake_hn)  # type: ignore[attr-defined]
+    monkeypatch.setattr("super_crawl.adapters.x_twitter.search_x", fake_search_x)  # type: ignore[attr-defined]
+    monkeypatch.setattr("super_crawl.adapters.search.hackernews_search", fake_hn)  # type: ignore[attr-defined]
 
     ms = await multi_search(client.ctx, "ai", sources=["x", "hn"], limit_per_source=5)
     assert ms.ok and ms.degraded is True

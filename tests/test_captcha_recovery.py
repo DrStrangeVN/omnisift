@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from omnisift.captcha.providers import solve
-from omnisift.captcha.store import CheckpointStore
-from omnisift.config import OmniConfig
+from super_crawl.captcha.providers import solve
+from super_crawl.captcha.store import CheckpointStore
+from super_crawl.config import OmniConfig
 
 
 def test_budget_reservation_is_persistent_and_atomic(tmp_path: Path):
@@ -87,7 +87,7 @@ async def test_provider_timeout_does_not_resubmit_task():
 
 
 def test_secret_config_is_excluded(tmp_path: Path, monkeypatch):
-    from omnisift.config import load_config
+    from super_crawl.config import load_config
 
     monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
     monkeypatch.setenv("OMNISIFT_SADCAPTCHA_API_KEY", "private-key")
@@ -98,7 +98,7 @@ def test_secret_config_is_excluded(tmp_path: Path, monkeypatch):
 
 
 async def test_manager_verifies_browser_acceptance_before_counting(tmp_path, monkeypatch):
-    from omnisift.captcha import manager
+    from super_crawl.captcha import manager
 
     config = OmniConfig(
         home_dir=tmp_path,
@@ -134,7 +134,7 @@ async def test_manager_verifies_browser_acceptance_before_counting(tmp_path, mon
 
 
 async def test_no_provider_call_without_key_or_budget(tmp_path, monkeypatch):
-    from omnisift.captcha import manager
+    from super_crawl.captcha import manager
 
     config = OmniConfig(
         home_dir=tmp_path,
@@ -153,7 +153,7 @@ async def test_no_provider_call_without_key_or_budget(tmp_path, monkeypatch):
 def test_setup_saves_key_without_echo_or_permissions_leak(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
-    from omnisift.cli import app
+    from super_crawl.cli import app
 
     monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
     result = CliRunner().invoke(
@@ -167,7 +167,7 @@ def test_setup_saves_key_without_echo_or_permissions_leak(tmp_path, monkeypatch)
 
 
 async def test_completed_response_capture_retains_body():
-    from omnisift.captcha.capture import NetworkCapture
+    from super_crawl.captcha.capture import NetworkCapture
 
     capture = NetworkCapture(None)
     capture.cdp = AsyncMock()
@@ -190,7 +190,7 @@ async def test_completed_response_capture_retains_body():
 def test_free_setup_requires_no_key_and_disables_paid(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
-    from omnisift.cli import app
+    from super_crawl.cli import app
 
     monkeypatch.setenv("OMNISIFT_HOME", str(tmp_path))
     (tmp_path / "config.json").write_text(
@@ -207,7 +207,7 @@ def test_free_setup_requires_no_key_and_disables_paid(tmp_path, monkeypatch):
 
 
 async def test_free_mode_never_falls_back_to_paid_even_with_existing_key(tmp_path, monkeypatch):
-    from omnisift.captcha import manager
+    from super_crawl.captcha import manager
 
     config = OmniConfig(
         home_dir=tmp_path,
@@ -249,7 +249,7 @@ def test_local_recognizer_actual_image_match_without_network():
     pytest.importorskip("ddddocr")
     np = pytest.importorskip("numpy")
     Image = pytest.importorskip("PIL.Image")
-    from omnisift.captcha.local import solve_puzzle
+    from super_crawl.captcha.local import solve_puzzle
 
     rng = np.random.default_rng(42)
     pixels = rng.integers(0, 256, size=(120, 300, 3), dtype=np.uint8)
